@@ -73,6 +73,13 @@
       </intent-filter>
     </activity>
 
+    <activity android:name="tribixbite.cleverkeys.SwipeEndTrainingActivity" android:label="Swipe Training" android:theme="@style/settingsTheme" android:exported="true" android:windowSoftInputMode="stateVisible|adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+
     <activity android:name="tribixbite.cleverkeys.SwipeCalibrationActivity" android:label="@string/pref_swipe_calibration_title" android:theme="@style/settingsTheme" android:exported="true" android:directBootAware="true"/>
 
     <activity android:name="tribixbite.cleverkeys.NeuralSettingsActivity" android:label="Neural Settings" android:theme="@style/settingsTheme" android:exported="true" android:directBootAware="true">
