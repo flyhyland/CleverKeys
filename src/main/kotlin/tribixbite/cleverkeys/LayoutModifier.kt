@@ -33,8 +33,7 @@ object LayoutModifier {
         val extra_keys = TreeMap<KeyValue, KeyboardData.PreferredPos>()
         val remove_keys = mutableSetOf<KeyValue>()
 
-        // Make sure the config key is accessible to avoid being locked in a custom layout.
-        extra_keys[KeyValue.getKeyByName("config")] = KeyboardData.PreferredPos.ANYWHERE
+        // Samsung look: the always-added gear (config) corner key is removed.
         extra_keys.putAll(globalConfig.extra_keys_param)
         extra_keys.putAll(globalConfig.extra_keys_custom)
 

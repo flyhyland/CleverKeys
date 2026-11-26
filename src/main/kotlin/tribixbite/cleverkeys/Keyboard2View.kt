@@ -1374,6 +1374,9 @@ class Keyboard2View @JvmOverloads constructor(
                     // Samsung-style language name on the space bar
                     val sp = tc_key.label_paint(false, _theme.labelColor, scaleTextSize(mainKv, false))
                     canvas.drawText("English (UK)", keyW / 2f + x, (keyH - sp.ascent() - sp.descent()) / 2f + y, sp)
+                } else if (mainKv != null && isEnterOrAction(mainKv) &&
+                    _config.actionLabel?.equals("Search", ignoreCase = true) == true) {
+                    drawSearchIcon(canvas, keyW / 2f + x, keyH / 2f + y, keyH)
                 } else if (mainKv != null)
                     drawLabel(canvas, mainKv, keyW / 2f + x, y, keyH, isKeyDown, tc_key)
                 for (i in 1..8) {
@@ -1493,19 +1496,37 @@ class Keyboard2View @JvmOverloads constructor(
     }
 
     /** Draw borders and background of the key. */
+    private val _searchIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = 0xFF3E91FF.toInt()
+    }
+
+    private fun isEnterOrAction(kv: KeyValue): Boolean =
+        (kv.getKind() == KeyValue.Kind.Keyevent && kv.getKeyevent() == android.view.KeyEvent.KEYCODE_ENTER) ||
+        (kv.getKind() == KeyValue.Kind.Event && kv.getEvent() == KeyValue.Event.ACTION)
+
+    /** Blue magnifying glass, drawn centred on (cx, cy). */
+    private fun drawSearchIcon(canvas: Canvas, cx: Float, cy: Float, keyH: Float) {
+        val r = keyH * 0.17f
+        _searchIconPaint.strokeWidth = keyH * 0.07f
+        canvas.drawCircle(cx - r * 0.3f, cy - r * 0.3f, r, _searchIconPaint)
+        canvas.drawLine(cx + r * 0.45f, cy + r * 0.45f, cx + r * 1.35f, cy + r * 1.35f, _searchIconPaint)
+    }
+
     /** Samsung look: darker (#171717) shift/backspace/switch keys, blue enter/action key. 0 = default colour. */
     private fun samsungKeyColor(kv: KeyValue?, isKeyDown: Boolean): Int {
         if (kv == null || isKeyDown) return 0
         return when (kv.getKind()) {
             KeyValue.Kind.Modifier -> 0xFF171717.toInt()
             KeyValue.Kind.Event -> when (kv.getEvent()) {
-                KeyValue.Event.ACTION -> 0xFF3E91FF.toInt()
+                KeyValue.Event.ACTION -> 0xFF171717.toInt()
                 KeyValue.Event.SWITCH_NUMERIC -> 0xFF171717.toInt()
                 else -> 0
             }
             KeyValue.Kind.Keyevent -> when (kv.getKeyevent()) {
                 android.view.KeyEvent.KEYCODE_DEL -> 0xFF171717.toInt()
-                android.view.KeyEvent.KEYCODE_ENTER -> 0xFF3E91FF.toInt()
+                android.view.KeyEvent.KEYCODE_ENTER -> 0xFF171717.toInt()
                 else -> 0
             }
             else -> 0
