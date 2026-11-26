@@ -116,9 +116,9 @@ class NeuralSwipeTypingEngine(
         }
 
         return try {
-            // Personal end-point correction (see SwipeEndCorrector); raw swipe goes to the training screen.
+            // Raw swipe goes to the training screen (see SwipeEndCorrector).
             SwipeEndCorrector.listener?.invoke(input)
-            val result = neuralPredictor.predict(SwipeEndCorrector.correct(input))
+            val result = neuralPredictor.predict(input)
 
             if (result != null) {
                 val words = result.words
@@ -127,7 +127,8 @@ class NeuralSwipeTypingEngine(
                 if (verboseLoggingEnabled) {
                     Log.d(TAG, "Neural prediction successful: ${words.size} candidates")
                 }
-                PredictionResult(words, scores)
+                // Re-rank candidates by this user's learned end-of-swipe habits.
+                SwipeEndCorrector.rerank(input, words, scores)
             } else {
                 throw RuntimeException("Neural prediction returned null result")
             }
@@ -167,8 +168,9 @@ class NeuralSwipeTypingEngine(
      * @param offset Pixels to add to Y coordinate (positive = shift down)
      */
     fun setTouchYOffset(offset: Float) {
-        SwipeEndCorrector.touchYOffset = offset
-        neuralPredictor.setTouchYOffset(offset)
+        // Finger-occlusion compensation is deliberately disabled: the personal end-point
+        // training (SwipeEndCorrector) is the only correction. The 'offset' argument is ignored.
+        neuralPredictor.setTouchYOffset(0f)
         Log.d(TAG, "Set touch Y-offset: ${"%.0f".format(offset)} pixels")
     }
 

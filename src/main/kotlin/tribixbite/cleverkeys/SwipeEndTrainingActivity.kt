@@ -116,7 +116,7 @@ class SwipeEndTrainingActivity : Activity() {
                 Toast.makeText(this, "Keyboard not ready, try again", Toast.LENGTH_SHORT).show()
                 return
             }
-            if (SwipeEndCorrector.record(this, swipe, target)) savedThisSession++
+            if (SwipeEndCorrector.record(this, swipe, current.last(), target)) savedThisSession++
             else Toast.makeText(this, "That swipe ended too far from the last letter, not saved", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Could not save that swipe", Toast.LENGTH_SHORT).show()
@@ -138,9 +138,10 @@ class SwipeEndTrainingActivity : Activity() {
     private fun updateStatus() {
         val st = SwipeEndCorrector.stats()
         val extra = if (st == null) "" else
-            "\nAverage offset: x %.0f px, y %.0f px. Typical miss: %.0f px.".format(st[0], st[1], st[2]) +
-            "\nLast swipe offset: x %.0f px, y %.0f px.".format(SwipeEndCorrector.lastOffsetX, SwipeEndCorrector.lastOffsetY)
+            "\nTypical miss from the key centre: %.0f px (scatter %.0f px).".format(st[0], st[1]) +
+            "\nLast swipe: x %.0f px, y %.0f px from the key centre.".format(SwipeEndCorrector.lastOffsetX, SwipeEndCorrector.lastOffsetY)
         statusView.text = "Round $pass. Words left this round: ${queue.size}\n" +
-            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}" + extra
+            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}\n" +
+            "Letters learned: ${SwipeEndCorrector.lettersLearned()} of 26 (needs 3 swipes each)" + extra
     }
 }
