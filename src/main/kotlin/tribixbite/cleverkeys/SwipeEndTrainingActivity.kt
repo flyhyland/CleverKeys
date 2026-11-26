@@ -136,7 +136,11 @@ class SwipeEndTrainingActivity : Activity() {
     }
 
     private fun updateStatus() {
+        val st = SwipeEndCorrector.stats()
+        val extra = if (st == null) "" else
+            "\nAverage offset: x %.0f px, y %.0f px. Typical miss: %.0f px.".format(st[0], st[1], st[2]) +
+            "\nLast swipe offset: x %.0f px, y %.0f px.".format(SwipeEndCorrector.lastOffsetX, SwipeEndCorrector.lastOffsetY)
         statusView.text = "Round $pass. Words left this round: ${queue.size}\n" +
-            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}"
+            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}" + extra
     }
 }

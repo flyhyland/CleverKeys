@@ -61,6 +61,20 @@ object SwipeEndCorrector {
     @Synchronized
     fun count(): Int = samples.size
 
+    /** Mean offset (dx, dy) and mean miss distance, in pixels, over all saved swipes; null if none. */
+    @Synchronized
+    fun stats(): FloatArray? {
+        if (samples.isEmpty()) return null
+        var sx = 0f; var sy = 0f; var sd = 0f
+        for (s in samples) { sx += s.dx; sy += s.dy; sd += hypot(s.dx, s.dy) }
+        val n = samples.size.toFloat()
+        return floatArrayOf(sx / n, sy / n, sd / n)
+    }
+
+    /** Offset (dx, dy) of the most recently recorded swipe. */
+    @Volatile @JvmField var lastOffsetX = 0f
+    @Volatile @JvmField var lastOffsetY = 0f
+
     @Synchronized
     fun setEnabled(context: Context, on: Boolean) {
         enabled = on
@@ -88,6 +102,8 @@ object SwipeEndCorrector {
         val dx = target.x - end.x
         val dy = target.y - (end.y + touchYOffset)
         if (hypot(dx, dy) > MAX_RECORD_OFFSET_PX) return false
+        lastOffsetX = dx
+        lastOffsetY = dy
         samples.add(Sample(end.x, end.y, dx, dy))
         while (samples.size > MAX_SAMPLES) samples.removeAt(0)
         save(context)
