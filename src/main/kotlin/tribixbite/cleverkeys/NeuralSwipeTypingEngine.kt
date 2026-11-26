@@ -39,6 +39,7 @@ class NeuralSwipeTypingEngine(
     init {
         // OPTIMIZATION: Use singleton predictor with session persistence
         neuralPredictor = SwipePredictorOrchestrator.getInstance(context)
+        SwipeEndCorrector.load(context)
 
         // OPTIMIZATION: Start async model loading immediately for faster startup
         // Models will load in background while keyboard UI appears
@@ -115,7 +116,9 @@ class NeuralSwipeTypingEngine(
         }
 
         return try {
-            val result = neuralPredictor.predict(input)
+            // Personal end-point correction (see SwipeEndCorrector); raw swipe goes to the training screen.
+            SwipeEndCorrector.listener?.invoke(input)
+            val result = neuralPredictor.predict(SwipeEndCorrector.correct(input))
 
             if (result != null) {
                 val words = result.words
@@ -164,6 +167,7 @@ class NeuralSwipeTypingEngine(
      * @param offset Pixels to add to Y coordinate (positive = shift down)
      */
     fun setTouchYOffset(offset: Float) {
+        SwipeEndCorrector.touchYOffset = offset
         neuralPredictor.setTouchYOffset(offset)
         Log.d(TAG, "Set touch Y-offset: ${"%.0f".format(offset)} pixels")
     }
@@ -185,6 +189,7 @@ class NeuralSwipeTypingEngine(
      * Set real key positions for accurate coordinate mapping
      */
     fun setRealKeyPositions(realPositions: Map<Char, PointF>?) {
+        SwipeEndCorrector.keyPositions = realPositions
         neuralPredictor.setRealKeyPositions(realPositions)
         Log.d(TAG, "Set key positions: ${realPositions?.size ?: 0} keys")
     }

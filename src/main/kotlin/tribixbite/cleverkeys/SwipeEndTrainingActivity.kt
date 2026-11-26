@@ -1,0 +1,142 @@
+package tribixbite.cleverkeys
+
+import android.app.Activity
+import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * Swipe training screen: shows a word, the user swipes it on the CleverKeys keyboard, and the
+ * distance between where the swipe ended and the centre of the word's last key is saved
+ * (see [SwipeEndCorrector]). Separate from the built-in calibration; it only touches its own data.
+ */
+class SwipeEndTrainingActivity : Activity() {
+
+    // At least two words ending in each letter (q has one).
+    private val allWords = listOf(
+        "data", "idea", "web", "club", "music", "topic", "good", "world", "have", "time",
+        "off", "chief", "thing", "going", "with", "much", "taxi", "ski", "raj", "haj",
+        "back", "work", "all", "well", "from", "them", "when", "then", "also", "video",
+        "help", "stop", "iraq", "for", "year", "this", "was", "that", "but", "you",
+        "menu", "dev", "rev", "now", "how", "box", "six", "very", "only", "quiz", "buzz"
+    )
+
+    private lateinit var wordView: TextView
+    private lateinit var statusView: TextView
+    private lateinit var input: EditText
+    private var queue = ArrayList<String>()
+    private var pass = 1
+    private var current = ""
+    private var savedThisSession = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        SwipeEndCorrector.load(this)
+
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        root.addView(TextView(this).apply {
+            text = "Swipe the word below on the CleverKeys keyboard. Swipe it the way you normally would."
+            textSize = 16f
+        })
+
+        wordView = TextView(this).apply {
+            textSize = 40f
+            gravity = Gravity.CENTER
+            setPadding(0, pad, 0, pad)
+        }
+        root.addView(wordView)
+
+        input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            hint = "Swipe here"
+        }
+        root.addView(input)
+
+        statusView = TextView(this).apply { textSize = 14f; setPadding(0, pad, 0, pad) }
+        root.addView(statusView)
+
+        root.addView(Button(this).apply {
+            text = "Skip this word"
+            setOnClickListener { nextWord() }
+        })
+
+        root.addView(Switch(this).apply {
+            text = "Use my correction when typing"
+            isChecked = SwipeEndCorrector.enabled
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setEnabled(this@SwipeEndTrainingActivity, on) }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Delete all saved training data"
+            setOnClickListener {
+                SwipeEndCorrector.clear(this@SwipeEndTrainingActivity)
+                savedThisSession = 0
+                updateStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity, "Training data deleted", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        setContentView(root)
+        nextWord()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SwipeEndCorrector.listener = { swipe -> runOnUiThread { onSwipe(swipe) } }
+        input.requestFocus()
+        input.post {
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        SwipeEndCorrector.listener = null
+    }
+
+    private fun onSwipe(swipe: SwipeInput) {
+        try {
+            val keys = SwipeEndCorrector.keyPositions
+            val target = keys?.get(current.last())
+            if (target == null) {
+                Toast.makeText(this, "Keyboard not ready, try again", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (SwipeEndCorrector.record(this, swipe, target)) savedThisSession++
+            else Toast.makeText(this, "That swipe ended too far from the last letter, not saved", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not save that swipe", Toast.LENGTH_SHORT).show()
+        }
+        input.postDelayed({ input.setText("") }, 400)
+        nextWord()
+    }
+
+    private fun nextWord() {
+        if (queue.isEmpty()) {
+            queue = ArrayList(allWords.shuffled())
+            if (current.isNotEmpty()) pass++
+        }
+        current = queue.removeAt(0)
+        wordView.text = current
+        updateStatus()
+    }
+
+    private fun updateStatus() {
+        statusView.text = "Round $pass. Words left this round: ${queue.size}\n" +
+            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}"
+    }
+}
