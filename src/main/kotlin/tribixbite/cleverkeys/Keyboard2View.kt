@@ -1368,9 +1368,14 @@ class Keyboard2View @JvmOverloads constructor(
                 val isKeyDown = _pointers.isKeyDown(k)
                 val tc_key = if (isKeyDown) tc.key_activated else tc.key
 
-                drawKeyFrame(canvas, x, y, keyW, keyH, tc_key)
-                if (k.keys[0] != null)
-                    drawLabel(canvas, k.keys[0]!!, keyW / 2f + x, y, keyH, isKeyDown, tc_key)
+                drawKeyFrame(canvas, x, y, keyW, keyH, tc_key, samsungKeyColor(k.keys[0], isKeyDown))
+                val mainKv = k.keys[0]
+                if (mainKv != null && mainKv.getKind() == KeyValue.Kind.Char && mainKv.getChar() == ' ') {
+                    // Samsung-style language name on the space bar
+                    val sp = tc_key.label_paint(false, _theme.labelColor, scaleTextSize(mainKv, false))
+                    canvas.drawText("English (UK)", keyW / 2f + x, (keyH - sp.ascent() - sp.descent()) / 2f + y, sp)
+                } else if (mainKv != null)
+                    drawLabel(canvas, mainKv, keyW / 2f + x, y, keyH, isKeyDown, tc_key)
                 for (i in 1..8) {
                     if (k.keys[i] != null)
                         drawSubLabel(canvas, k.keys[i]!!, x, y, keyW, keyH, i, isKeyDown, tc_key)
@@ -1488,7 +1493,35 @@ class Keyboard2View @JvmOverloads constructor(
     }
 
     /** Draw borders and background of the key. */
-    private fun drawKeyFrame(canvas: Canvas, x: Float, y: Float, keyW: Float, keyH: Float, tc: Theme.Computed.Key) {
+    /** Samsung look: darker (#171717) shift/backspace/switch keys, blue enter/action key. 0 = default colour. */
+    private fun samsungKeyColor(kv: KeyValue?, isKeyDown: Boolean): Int {
+        if (kv == null || isKeyDown) return 0
+        return when (kv.getKind()) {
+            KeyValue.Kind.Modifier -> 0xFF171717.toInt()
+            KeyValue.Kind.Event -> when (kv.getEvent()) {
+                KeyValue.Event.ACTION -> 0xFF3E91FF.toInt()
+                KeyValue.Event.SWITCH_NUMERIC -> 0xFF171717.toInt()
+                else -> 0
+            }
+            KeyValue.Kind.Keyevent -> when (kv.getKeyevent()) {
+                android.view.KeyEvent.KEYCODE_DEL -> 0xFF171717.toInt()
+                android.view.KeyEvent.KEYCODE_ENTER -> 0xFF3E91FF.toInt()
+                else -> 0
+            }
+            else -> 0
+        }
+    }
+
+    private fun drawKeyFrame(canvas: Canvas, x: Float, y: Float, keyW: Float, keyH: Float, tc: Theme.Computed.Key, bgOverride: Int = 0) {
+        if (bgOverride != 0) {
+            val saved = tc.bg_paint.color
+            tc.bg_paint.color = bgOverride
+            drawKeyFrameInner(canvas, x, y, keyW, keyH, tc)
+            tc.bg_paint.color = saved
+        } else drawKeyFrameInner(canvas, x, y, keyW, keyH, tc)
+    }
+
+    private fun drawKeyFrameInner(canvas: Canvas, x: Float, y: Float, keyW: Float, keyH: Float, tc: Theme.Computed.Key) {
         val r = tc.border_radius
         val w = tc.border_width
         val padding = w / 2f
