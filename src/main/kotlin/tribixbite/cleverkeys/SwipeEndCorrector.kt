@@ -3,8 +3,11 @@ package tribixbite.cleverkeys
 import android.content.Context
 import android.graphics.PointF
 import org.json.JSONArray
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -31,6 +34,10 @@ object SwipeEndCorrector {
     private const val MAX_SIGMA_PX = 120f
     /** How strongly a poor fit lowers a candidate (higher = stronger). */
     private const val STRENGTH = 0.25
+    /** How strongly a candidate is lowered when its ideal path doesn't match the trail. */
+    private const val PATH_STRENGTH = 0.6
+    /** Path mismatch (as a fraction of a key width) at which the penalty starts to bite. */
+    private const val PATH_TAU_KEYS = 0.5f
 
     /** One training swipe: aimed letter and end point relative to that key's centre. */
     private class Sample(val letter: Char, val ox: Float, val oy: Float)
@@ -157,40 +164,158 @@ object SwipeEndCorrector {
         sigma = if (cnt > 0) sqrt(sumSq / (2f * cnt)).coerceIn(MIN_SIGMA_PX, MAX_SIGMA_PX) else MIN_SIGMA_PX
     }
 
+    /** Letter of the key nearest to the first touch point, or null if that key isn't a letter. */
+    private fun firstTouchLetter(input: SwipeInput, keys: Map<Char, PointF>): Char? {
+        if (input.coordinates.isEmpty()) return null
+        val p = input.coordinates[0]
+        var best: Char? = null
+        var bestD = Float.MAX_VALUE
+        for ((c, pos) in keys) {
+            val d = hypot(p.x - pos.x, p.y - pos.y)
+            if (d < bestD) { bestD = d; best = c }
+        }
+        return best?.lowercaseChar()?.takeIf { it in 'a'..'z' }
+    }
+
+    private fun distToSegment(px: Float, py: Float, a: PointF, b: PointF): Float {
+        val vx = b.x - a.x
+        val vy = b.y - a.y
+        val len2 = vx * vx + vy * vy
+        val t = if (len2 <= 0f) 0f else (((px - a.x) * vx + (py - a.y) * vy) / len2).coerceIn(0f, 1f)
+        return hypot(px - (a.x + vx * t), py - (a.y + vy * t))
+    }
+
     /**
-     * Re-rank the candidate words using this user's end-point habits.
-     * Returns the inputs unchanged when disabled, when there is no data, or with a single candidate.
+     * Average two-way distance (px) between the trail and the ideal path of [word] (the line through
+     * its letters' key centres). Null if the word can't be placed on the keyboard.
+     */
+    private fun pathMismatch(coords: List<PointF>, word: String, keys: Map<Char, PointF>): Float? {
+        val letters = ArrayList<PointF>()
+        var prev: Char? = null
+        for (ch in word.lowercase()) {
+            if (ch == prev) continue
+            val base = keys[ch] ?: return null
+            // Use where THIS user usually goes for the letter (learned habit), except the first
+            // letter, which is pressed deliberately.
+            val prof = profiles[ch]
+            letters.add(if (prof != null && letters.isNotEmpty()) PointF(base.x + prof.mx, base.y + prof.my) else base)
+            prev = ch
+        }
+        if (letters.size < 2 || coords.isEmpty()) return null
+
+        val stride = max(1, coords.size / 40)
+
+        // Trail -> path: how far the finger strayed from the word's path.
+        var sumA = 0f
+        var cntA = 0
+        var i = 0
+        while (i < coords.size) {
+            val c = coords[i]
+            var best = Float.MAX_VALUE
+            for (k in 0 until letters.size - 1) best = min(best, distToSegment(c.x, c.y, letters[k], letters[k + 1]))
+            sumA += best
+            cntA++
+            i += stride
+        }
+
+        // Path -> trail: whether the finger actually visited every part of the word's path.
+        var sumB = 0f
+        var cntB = 0
+        for (k in 0 until letters.size - 1) {
+            val a = letters[k]
+            val b = letters[k + 1]
+            val len = hypot(b.x - a.x, b.y - a.y)
+            val steps = max(1, (len / 25f).toInt())
+            for (st in 0..steps) {
+                val t = st.toFloat() / steps
+                val x = a.x + (b.x - a.x) * t
+                val y = a.y + (b.y - a.y) * t
+                var best = Float.MAX_VALUE
+                var j = 0
+                while (j < coords.size) {
+                    best = min(best, hypot(coords[j].x - x, coords[j].y - y))
+                    j += stride
+                }
+                sumB += best
+                cntB++
+            }
+        }
+        return (sumA / cntA + sumB / cntB) / 2f
+    }
+
+    /**
+     * 1) First-letter rule: candidates must start with the letter of the key first touched
+     *    (skipped if that would leave no candidates).
+     * 2) Re-rank the remaining candidates using this user's end-point habits.
+     * Returns the inputs unchanged when disabled or there is nothing to do.
      */
     @Synchronized
     fun rerank(input: SwipeInput, words: List<String>, scores: List<Int>): PredictionResult {
         val keys = keyPositions
         val n = input.coordinates.size
-        if (!enabled || keys == null || profiles.isEmpty() || words.size < 2 ||
-            words.size != scores.size || n < 2) {
+        if (!enabled || keys == null || words.isEmpty() || words.size != scores.size || n < 2) {
             return PredictionResult(words, scores)
         }
-        val end = input.coordinates[n - 1]
 
-        val adjusted = ArrayList<Pair<String, Int>>(words.size)
-        for (i in words.indices) {
-            val w = words[i]
-            val letter = w.lastOrNull()?.lowercaseChar()
-            val centre = if (letter != null) keys[letter] else null
-            val prof = if (letter != null) profiles[letter] else null
-            val z = if (centre != null && prof != null) {
-                // Where this user usually ends when aiming at this letter.
-                val ex = centre.x + prof.mx
-                val ey = centre.y + prof.my
-                val dx = (end.x - ex) / sigma
-                val dy = (end.y - ey) / sigma
-                dx * dx + dy * dy
-            } else {
-                2.0f // no information about this letter: treated as an average-quality fit
+        var w0: List<String> = words
+        var s0: List<Int> = scores
+        val first = firstTouchLetter(input, keys)
+        if (first != null) {
+            val idx = words.indices.filter { words[it].firstOrNull()?.lowercaseChar() == first }
+            if (idx.isNotEmpty() && idx.size < words.size) {
+                w0 = idx.map { words[it] }
+                s0 = idx.map { scores[it] }
             }
-            val factor = exp(-STRENGTH * z)
-            adjusted.add(Pair(w, (scores[i] * factor).toInt()))
+        }
+        if (w0.size < 2) return PredictionResult(w0, s0)
+
+        val end = input.coordinates[n - 1]
+        val qp = keys['q']
+        val wp = keys['w']
+        val keyW = if (qp != null && wp != null) max(20f, abs(wp.x - qp.x)) else 100f
+        // Tolerance: at least half a key, and never tighter than this user's normal scatter.
+        val tau = max(PATH_TAU_KEYS * keyW, sigma)
+
+        val adjusted = ArrayList<Pair<String, Double>>(w0.size)
+        for (i in w0.indices) {
+            val w = w0[i]
+            var factor = 1.0
+
+            // 1) Learned end-of-swipe habit for the word's last letter.
+            if (profiles.isNotEmpty()) {
+                val letter = w.lastOrNull()?.lowercaseChar()
+                val centre = if (letter != null) keys[letter] else null
+                val prof = if (letter != null) profiles[letter] else null
+                val z = if (centre != null && prof != null) {
+                    val ex = centre.x + prof.mx
+                    val ey = centre.y + prof.my
+                    val dx = (end.x - ex) / sigma
+                    val dy = (end.y - ey) / sigma
+                    dx * dx + dy * dy
+                } else {
+                    2.0f // no information about this letter: treated as an average-quality fit
+                }
+                factor *= exp(-STRENGTH * z)
+            }
+
+            // 2) Does the trail follow this word's path (letters it never needs are a penalty).
+            val mis = pathMismatch(input.coordinates, w, keys)
+            if (mis != null) {
+                val r = mis / tau
+                factor *= exp(-PATH_STRENGTH * r * r)
+            }
+
+            adjusted.add(Pair(w, s0[i] * factor))
         }
         val sorted = adjusted.sortedByDescending { it.second }
-        return PredictionResult(sorted.map { it.first }, sorted.map { it.second })
+
+        // Keep the best candidate's score where it was, so confidence thresholds elsewhere behave as before.
+        val origTop = s0.maxOrNull() ?: 0
+        val newTop = sorted.first().second
+        val scale = if (newTop > 0.0) origTop / newTop else 1.0
+        return PredictionResult(
+            sorted.map { it.first },
+            sorted.map { (it.second * scale).toInt().coerceIn(0, 1000) }
+        )
     }
 }
