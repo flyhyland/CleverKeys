@@ -1,7 +1,10 @@
 package tribixbite.cleverkeys
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.graphics.Typeface
@@ -107,6 +110,30 @@ class SuggestionBar : LinearLayout {
         minimumWidth = dpToPx(context, 200)
 
         // Don't create fixed TextViews - they'll be created dynamically in setSuggestionsWithScores()
+
+        // Samsung-style toolbar is shown whenever there are no suggestions.
+        addToolbar()
+    }
+
+    /** Row of toolbar icons (emoji, clipboard, keyboard picker, settings), spread across the bar. */
+    private fun addToolbar() {
+        val ctx = context
+        val total = ctx.resources.displayMetrics.widthPixels - 2 * dpToPx(ctx, 8)
+        val cell = max(dpToPx(ctx, 40), total / 4)
+        val iconColor = theme?.labelColor?.takeIf { it != 0 } ?: Color.WHITE
+        val items = listOf(
+            Pair(0, KeyValue.Event.SWITCH_EMOJI),
+            Pair(1, KeyValue.Event.SWITCH_CLIPBOARD),
+            Pair(2, KeyValue.Event.CHANGE_METHOD_PICKER),
+            Pair(3, KeyValue.Event.CONFIG)
+        )
+        for ((kind, event) in items) {
+            val v = ToolbarIconView(ctx, kind, iconColor)
+            v.layoutParams = LayoutParams(cell, ViewGroup.LayoutParams.MATCH_PARENT)
+            v.isClickable = true
+            v.setOnClickListener { ToolbarHooks.eventHandler?.invoke(event) }
+            addView(v)
+        }
     }
 
     private fun createSuggestionView(context: Context, index: Int): TextView {
@@ -242,7 +269,8 @@ class SuggestionBar : LinearLayout {
 
         // Skip re-render if content is identical — prevents visual flicker when
         // SuggestionHandler and InputCoordinator both post the same predictions
-        if (suggestions != null && suggestions == currentSuggestions.toList()) {
+        if (suggestions != null && suggestions == currentSuggestions.toList() &&
+            !(suggestions.isEmpty() && childCount == 0)) {
             return
         }
 
@@ -259,6 +287,13 @@ class SuggestionBar : LinearLayout {
         // Clear existing views and suggestion list
         removeAllViews()
         suggestionViews.clear()
+
+        // No suggestions: show the toolbar (suggestions replace it after a swipe or typing)
+        if (currentSuggestions.isEmpty()) {
+            addToolbar()
+            visibility = VISIBLE
+            return
+        }
 
         // Dynamically create TextViews for all suggestions
         try {
@@ -967,5 +1002,69 @@ class SuggestionBar : LinearLayout {
         // #109: Restore normal padding after leaving password/autofill mode
         val padding = dpToPx(context, 8)
         setPadding(padding, padding, padding, padding)
+    }
+}
+
+
+/** Lets the suggestion bar's toolbar icons trigger keyboard events (set by the service). */
+object ToolbarHooks {
+    @JvmField var eventHandler: ((KeyValue.Event) -> Unit)? = null
+}
+
+/** One round toolbar button drawn with simple shapes: 0 emoji, 1 clipboard, 2 keyboard, 3 settings. */
+class ToolbarIconView(context: Context, private val kind: Int, iconColor: Int) : View(context) {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFF3B3B3B.toInt()
+    }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = iconColor
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = iconColor
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = min(width, height) * 0.42f
+        canvas.drawCircle(cx, cy, r, fill)
+        val u = r * 0.55f
+        line.strokeWidth = max(2f, u * 0.16f)
+        when (kind) {
+            0 -> { // smiley
+                canvas.drawCircle(cx, cy, u, line)
+                canvas.drawCircle(cx - u * 0.35f, cy - u * 0.25f, u * 0.09f, dot)
+                canvas.drawCircle(cx + u * 0.35f, cy - u * 0.25f, u * 0.09f, dot)
+                canvas.drawArc(RectF(cx - u * 0.55f, cy - u * 0.45f, cx + u * 0.55f, cy + u * 0.55f), 25f, 130f, false, line)
+            }
+            1 -> { // clipboard
+                canvas.drawRoundRect(RectF(cx - u * 0.7f, cy - u * 0.8f, cx + u * 0.7f, cy + u * 0.95f), u * 0.2f, u * 0.2f, line)
+                canvas.drawRoundRect(RectF(cx - u * 0.3f, cy - u * 1.0f, cx + u * 0.3f, cy - u * 0.6f), u * 0.12f, u * 0.12f, line)
+            }
+            2 -> { // keyboard
+                canvas.drawRoundRect(RectF(cx - u * 1.1f, cy - u * 0.7f, cx + u * 1.1f, cy + u * 0.7f), u * 0.2f, u * 0.2f, line)
+                for (i in 0..3) {
+                    val x = cx - u * 0.7f + i * u * 0.47f
+                    canvas.drawCircle(x, cy - u * 0.3f, u * 0.07f, dot)
+                    canvas.drawCircle(x, cy, u * 0.07f, dot)
+                }
+                canvas.drawLine(cx - u * 0.5f, cy + u * 0.35f, cx + u * 0.5f, cy + u * 0.35f, line)
+            }
+            else -> { // gear
+                canvas.drawCircle(cx, cy, u * 0.62f, line)
+                canvas.drawCircle(cx, cy, u * 0.25f, line)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val c = Math.cos(a).toFloat()
+                    val sn = Math.sin(a).toFloat()
+                    canvas.drawLine(cx + c * u * 0.62f, cy + sn * u * 0.62f, cx + c * u * 0.95f, cy + sn * u * 0.95f, line)
+                }
+            }
+        }
     }
 }

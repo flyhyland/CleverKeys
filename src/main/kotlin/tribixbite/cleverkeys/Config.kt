@@ -641,6 +641,8 @@ class Config private constructor(
     @JvmField var actionLabel: String? = null
     @JvmField var actionId = 0
     @JvmField var swapEnterActionKey = false
+    /** True while the focused text box is an email-address field (comma key becomes @). */
+    @JvmField var emailField = false
     @JvmField var extra_keys_subtype: ExtraKeys? = null
     @JvmField var extra_keys_param: Map<KeyValue, KeyboardData.PreferredPos> = emptyMap()
     @JvmField var extra_keys_custom: Map<KeyValue, KeyboardData.PreferredPos> = emptyMap()

@@ -25,8 +25,10 @@ object LayoutModifier {
     @JvmStatic
     fun modify_layout(kw: KeyboardData): KeyboardData {
         // Include layout count in cache key so switch keys update when layouts added/removed
-        val cacheKey = "${kw.name ?: ""}_${globalConfig.version}_${globalConfig.layouts.size}"
+        val cacheKey = "${kw.name ?: ""}_${globalConfig.version}_${globalConfig.layouts.size}_${globalConfig.emailField}"
         layoutCache.get(cacheKey)?.let { return it }
+        // Only the main letters layout swaps comma for '@' in email fields.
+        currentLayoutIsLetters = kw.name?.contains("QWERTY", ignoreCase = true) == true
 
         // Extra keys are removed from the set as they are encountered during the
         // first iteration then automatically added.
@@ -165,7 +167,14 @@ object LayoutModifier {
     }
 
     /** Modify keys on the main layout and on the numpad according to the config. */
+    /** Set at the start of [modify_layout]: true when the layout being modified is the letters layout. */
+    private var currentLayoutIsLetters = false
+
     private fun modify_key(orig: KeyValue): KeyValue? {
+        if (globalConfig.emailField && currentLayoutIsLetters &&
+            orig.getKind() == KeyValue.Kind.Char && orig.getChar() == ',') {
+            return KeyValue.getKeyByName("@")
+        }
         when (orig.getKind()) {
             KeyValue.Kind.Event -> {
                 when (orig.getEvent()) {

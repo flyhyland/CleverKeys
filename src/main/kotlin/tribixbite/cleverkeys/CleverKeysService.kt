@@ -544,6 +544,13 @@ class CleverKeysService : InputMethodService(),
         _config?.actionLabel = actionInfo.actionLabel
         actionId = actionInfo.actionId
         _config?.swapEnterActionKey = actionInfo.swapEnterActionKey
+
+        // Email-address fields: the comma key becomes '@' (see LayoutModifier).
+        val inputClass = info.inputType and android.text.InputType.TYPE_MASK_CLASS
+        val inputVariation = info.inputType and android.text.InputType.TYPE_MASK_VARIATION
+        _config?.emailField = inputClass == android.text.InputType.TYPE_CLASS_TEXT &&
+            (inputVariation == android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                inputVariation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
     }
 
     /** Might re-create the keyboard view. [_keyboardView.setKeyboard()] and
@@ -655,6 +662,7 @@ class CleverKeysService : InputMethodService(),
         // NOTE: Content pane state is now managed by KeyboardReceiver.resetContentPaneState()
         // which is called in onFinishInputView. No visibility manipulation needed here.
 
+        ToolbarHooks.eventHandler = { e -> triggerKeyboardEvent(e) }
         refresh_action_label(info)
 
         // Set special layout if needed (v1.32.363: use LayoutManager)

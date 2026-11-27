@@ -193,6 +193,7 @@ object SwipeEndCorrector {
         val letters = ArrayList<PointF>()
         var prev: Char? = null
         for (ch in word.lowercase()) {
+            if (ch !in 'a'..'z') continue // apostrophes, hyphens etc. have no key on the swipe path
             if (ch == prev) continue
             val base = keys[ch] ?: return null
             // Use where THIS user usually goes for the letter (learned habit), except the first
@@ -283,7 +284,7 @@ object SwipeEndCorrector {
 
             // 1) Learned end-of-swipe habit for the word's last letter.
             if (profiles.isNotEmpty()) {
-                val letter = w.lastOrNull()?.lowercaseChar()
+                val letter = w.lastOrNull { it.lowercaseChar() in 'a'..'z' }?.lowercaseChar()
                 val centre = if (letter != null) keys[letter] else null
                 val prof = if (letter != null) profiles[letter] else null
                 val z = if (centre != null && prof != null) {
