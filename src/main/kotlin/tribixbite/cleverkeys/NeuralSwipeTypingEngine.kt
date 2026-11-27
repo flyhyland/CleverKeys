@@ -128,7 +128,7 @@ class NeuralSwipeTypingEngine(
                     Log.d(TAG, "Neural prediction successful: ${words.size} candidates")
                 }
                 // Re-rank candidates by this user's learned end-of-swipe habits.
-                SwipeEndCorrector.rerank(input, words, scores)
+                SwipeEndCorrector.rerank(input, words, scores) { f, l, n -> neuralPredictor.wordsWithEnds(f, l, n) }
             } else {
                 throw RuntimeException("Neural prediction returned null result")
             }

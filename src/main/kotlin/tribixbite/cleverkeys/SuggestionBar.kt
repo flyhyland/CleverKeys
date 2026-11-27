@@ -98,7 +98,7 @@ class SuggestionBar : LinearLayout {
 
     private fun initialize(context: Context) {
         orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER
 
         updateBackgroundOpacity()
 
@@ -107,7 +107,8 @@ class SuggestionBar : LinearLayout {
 
         // Ensure minimum width to prevent UI collapse when empty
         // Without this, the bar appears as just a few pixels when there are no suggestions
-        minimumWidth = dpToPx(context, 200)
+        // Full screen width so the suggestions/toolbar are centred instead of left-aligned.
+        minimumWidth = max(dpToPx(context, 200), context.resources.displayMetrics.widthPixels)
 
         // Don't create fixed TextViews - they'll be created dynamically in setSuggestionsWithScores()
 

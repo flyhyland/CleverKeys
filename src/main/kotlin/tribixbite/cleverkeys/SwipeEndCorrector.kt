@@ -38,6 +38,11 @@ object SwipeEndCorrector {
     private const val PATH_STRENGTH = 0.6
     /** Path mismatch (as a fraction of a key width) at which the penalty starts to bite. */
     private const val PATH_TAU_KEYS = 0.5f
+    /** How many of the most common dictionary words per (first, last) letter pair are considered. */
+    private const val DICT_LIMIT = 500
+    /** Base score of a dictionary-only candidate relative to the model's best score. */
+    private const val DICT_FLOOR = 0.35
+    private const val MAX_RESULTS = 10
 
     /** One training swipe: aimed letter and end point relative to that key's centre. */
     private class Sample(val letter: Char, val ox: Float, val oy: Float)
@@ -186,24 +191,31 @@ object SwipeEndCorrector {
     }
 
     /**
-     * Average two-way distance (px) between the trail and the ideal path of [word] (the line through
-     * its letters' key centres). Null if the word can't be placed on the keyboard.
+     * Ideal path of [word]: the key centres of its letters, shifted by this user's learned habit
+     * for each letter (except the first, which is pressed deliberately). Null if not placeable.
      */
-    private fun pathMismatch(coords: List<PointF>, word: String, keys: Map<Char, PointF>): Float? {
+    private fun letterPoints(word: String, keys: Map<Char, PointF>): List<PointF>? {
         val letters = ArrayList<PointF>()
         var prev: Char? = null
         for (ch in word.lowercase()) {
             if (ch !in 'a'..'z') continue // apostrophes, hyphens etc. have no key on the swipe path
             if (ch == prev) continue
             val base = keys[ch] ?: return null
-            // Use where THIS user usually goes for the letter (learned habit), except the first
-            // letter, which is pressed deliberately.
             val prof = profiles[ch]
             letters.add(if (prof != null && letters.isNotEmpty()) PointF(base.x + prof.mx, base.y + prof.my) else base)
             prev = ch
         }
-        if (letters.size < 2 || coords.isEmpty()) return null
+        return if (letters.size >= 2) letters else null
+    }
 
+    private fun polylineLength(pts: List<PointF>): Float {
+        var total = 0f
+        for (k in 0 until pts.size - 1) total += hypot(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y)
+        return total
+    }
+
+    /** Average two-way distance (px) between the trail and an ideal path. */
+    private fun mismatch(coords: List<PointF>, letters: List<PointF>): Float {
         val stride = max(1, coords.size / 40)
 
         // Trail -> path: how far the finger strayed from the word's path.
@@ -245,16 +257,26 @@ object SwipeEndCorrector {
     }
 
     /**
-     * 1) First-letter rule: candidates must start with the letter of the key first touched
-     *    (skipped if that would leave no candidates).
-     * 2) Re-rank the remaining candidates using this user's end-point habits.
+     * Candidate selection and ranking:
+     * 1) First-letter rule: candidates must start with the key first touched (skipped if none would remain).
+     * 2) Dictionary candidates: the most common words that start with that letter and end on a key near
+     *    where the swipe ended are added, so the right word isn't missed just because the neural beam
+     *    search didn't list it.
+     * 3) Every candidate is scored on how well the trail fits its path, and how well the end point fits
+     *    this user's habit for its last letter, and ranked by that together with the original score
+     *    (model score for model words, commonness for dictionary words).
      * Returns the inputs unchanged when disabled or there is nothing to do.
      */
     @Synchronized
-    fun rerank(input: SwipeInput, words: List<String>, scores: List<Int>): PredictionResult {
+    fun rerank(
+        input: SwipeInput,
+        words: List<String>,
+        scores: List<Int>,
+        lookup: ((Char, Char, Int) -> List<Pair<String, Float>>)? = null
+    ): PredictionResult {
         val keys = keyPositions
         val n = input.coordinates.size
-        if (!enabled || keys == null || words.isEmpty() || words.size != scores.size || n < 2) {
+        if (!enabled || keys == null || words.size != scores.size || n < 2) {
             return PredictionResult(words, scores)
         }
 
@@ -268,7 +290,6 @@ object SwipeEndCorrector {
                 s0 = idx.map { scores[it] }
             }
         }
-        if (w0.size < 2) return PredictionResult(w0, s0)
 
         val end = input.coordinates[n - 1]
         val qp = keys['q']
@@ -276,13 +297,65 @@ object SwipeEndCorrector {
         val keyW = if (qp != null && wp != null) max(20f, abs(wp.x - qp.x)) else 100f
         // Tolerance: at least half a key, and never tighter than this user's normal scatter.
         val tau = max(PATH_TAU_KEYS * keyW, sigma)
+        val origTop = (s0.maxOrNull() ?: 1000).coerceAtLeast(1)
 
-        val adjusted = ArrayList<Pair<String, Double>>(w0.size)
+        // Pool of candidates: (word, base score, comes from the dictionary lookup).
+        val poolWords = ArrayList<String>(w0.size + 64)
+        val poolBase = ArrayList<Double>(w0.size + 64)
+        val poolFromDict = ArrayList<Boolean>(w0.size + 64)
+        val seen = HashSet<String>()
         for (i in w0.indices) {
-            val w = w0[i]
+            if (seen.add(w0[i].lowercase())) {
+                poolWords.add(w0[i]); poolBase.add(s0[i].toDouble()); poolFromDict.add(false)
+            }
+        }
+
+        // 2) Dictionary candidates for the key(s) nearest the end point.
+        if (lookup != null && first != null) {
+            val ranked = keys.entries
+                .filter { it.key in 'a'..'z' }
+                .map { (c, pos) ->
+                    val prof = profiles[c]
+                    val ex = pos.x + (prof?.mx ?: 0f)
+                    val ey = pos.y + (prof?.my ?: 0f)
+                    Pair(c, hypot(end.x - ex, end.y - ey))
+                }
+                .sortedBy { it.second }
+            if (ranked.isNotEmpty()) {
+                val bestD = ranked[0].second
+                val endLetters = ranked.filter { it.second <= keyW * 1.1f && it.second <= bestD + keyW * 0.6f }
+                    .take(2).map { it.first }
+                for (letter in endLetters) {
+                    for ((word, freq) in lookup(first, letter, DICT_LIMIT)) {
+                        if (seen.add(word)) {
+                            poolWords.add(word)
+                            poolBase.add(origTop * DICT_FLOOR * (0.5 + 0.5 * freq.coerceIn(0f, 1f)))
+                            poolFromDict.add(true)
+                        }
+                    }
+                }
+            }
+        }
+        if (poolWords.isEmpty()) return PredictionResult(w0, s0)
+
+        // Cheap pre-filter for dictionary words: their path must be a sensible length for this swipe.
+        var trailLen = 0f
+        for (k in 0 until n - 1) {
+            trailLen += hypot(input.coordinates[k + 1].x - input.coordinates[k].x, input.coordinates[k + 1].y - input.coordinates[k].y)
+        }
+
+        val adjusted = ArrayList<Pair<String, Double>>(poolWords.size)
+        for (i in poolWords.indices) {
+            val w = poolWords[i]
+            val pts = letterPoints(w, keys)
+            if (poolFromDict[i]) {
+                if (pts == null) continue
+                val pl = polylineLength(pts)
+                if (pl < 0.45f * trailLen || pl > 2.2f * trailLen) continue
+            }
             var factor = 1.0
 
-            // 1) Learned end-of-swipe habit for the word's last letter.
+            // Learned end-of-swipe habit for the word's last letter.
             if (profiles.isNotEmpty()) {
                 val letter = w.lastOrNull { it.lowercaseChar() in 'a'..'z' }?.lowercaseChar()
                 val centre = if (letter != null) keys[letter] else null
@@ -299,19 +372,18 @@ object SwipeEndCorrector {
                 factor *= exp(-STRENGTH * z)
             }
 
-            // 2) Does the trail follow this word's path (letters it never needs are a penalty).
-            val mis = pathMismatch(input.coordinates, w, keys)
-            if (mis != null) {
-                val r = mis / tau
+            // Does the trail follow this word's path (letters it never needs are a penalty).
+            if (pts != null) {
+                val r = mismatch(input.coordinates, pts) / tau
                 factor *= exp(-PATH_STRENGTH * r * r)
             }
 
-            adjusted.add(Pair(w, s0[i] * factor))
+            adjusted.add(Pair(w, poolBase[i] * factor))
         }
-        val sorted = adjusted.sortedByDescending { it.second }
+        if (adjusted.isEmpty()) return PredictionResult(w0, s0)
+        val sorted = adjusted.sortedByDescending { it.second }.take(MAX_RESULTS)
 
         // Keep the best candidate's score where it was, so confidence thresholds elsewhere behave as before.
-        val origTop = s0.maxOrNull() ?: 0
         val newTop = sorted.first().second
         val scale = if (newTop > 0.0) origTop / newTop else 1.0
         return PredictionResult(

@@ -1132,6 +1132,41 @@ class OptimizedVocabulary(private val context: Context) {
         return isLoaded
     }
 
+    // Index of dictionary words by (first letter, last letter), most common first.
+    private var endsIndex: Map<Int, List<Pair<String, Float>>>? = null
+    private var endsIndexSize = -1
+
+    /**
+     * Most common dictionary words that start with [first] and end with [last] (plain a-z words only).
+     * Used to add candidates that the neural beam search may have missed.
+     */
+    @Synchronized
+    fun wordsWithEnds(first: Char, last: Char, limit: Int): List<Pair<String, Float>> {
+        if (!isLoaded) return emptyList()
+        var idx = endsIndex
+        if (idx == null || endsIndexSize != vocabulary.size) {
+            val m = HashMap<Int, MutableList<Pair<String, Float>>>()
+            for ((w, info) in vocabulary) {
+                if (w.length < 2) continue
+                if (!w.all { it in 'a'..'z' }) continue
+                if (nonPairedContractions.containsKey(w)) continue
+                m.getOrPut(w[0].code * 256 + w[w.length - 1].code) { ArrayList() }.add(Pair(w, info.frequency))
+            }
+            for (list in m.values) list.sortByDescending { it.second }
+            idx = m
+            endsIndex = idx
+            endsIndexSize = vocabulary.size
+        }
+        val list = idx[first.code * 256 + last.code] ?: return emptyList()
+        val out = ArrayList<Pair<String, Float>>(minOf(limit, list.size))
+        for (pair in list) {
+            if (disabledWords.contains(pair.first)) continue
+            out.add(pair)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
     /**
      * Check if a word is a contraction key (apostrophe-free form that maps to contraction).
      * Used by autocorrect to skip correction for words like "cest" → "c'est".
