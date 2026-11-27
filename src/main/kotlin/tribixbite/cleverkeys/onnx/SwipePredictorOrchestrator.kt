@@ -494,6 +494,10 @@ class SwipePredictorOrchestrator private constructor(private val context: Contex
     fun setMargins(left: Float, right: Float) = trajectoryProcessor.setMargins(left, right)
     fun reloadVocabulary() = vocabulary.reloadCustomAndDisabledWords()
 
+    /** Most common dictionary words starting with [first] and ending with [last]. */
+    fun wordsWithEnds(first: Char, last: Char, limit: Int): List<Pair<String, Float>> =
+        vocabulary.wordsWithEnds(first, last, limit)
+
     /**
      * Load primary dictionary based on user preference.
      * Called during initialization and when settings change.
