@@ -124,6 +124,7 @@ class Keyboard2View @JvmOverloads constructor(
     }
 
     init {
+        SwipeEndCorrector.onTrail = { postInvalidate() }
         _config = Config.globalConfig()
         // Load theme: use ThemeProvider for runtime themes (decorative/custom),
         // otherwise use XML-based Theme constructor
@@ -1072,6 +1073,7 @@ class Keyboard2View @JvmOverloads constructor(
                 _pointers.onTouchUp(event.getPointerId(event.actionIndex))
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (SwipeEndCorrector.lastTrail != null) { SwipeEndCorrector.lastTrail = null; invalidate() }
                 val p = event.actionIndex
                 val tx = event.getX(p)
                 val ty = event.getY(p)
@@ -1394,7 +1396,21 @@ class Keyboard2View @JvmOverloads constructor(
         // Draw swipe trail if swipe typing is enabled and active
         if (_config.swipe_typing_enabled && _swipeRecognizer != null && _swipeRecognizer!!.isSwipeTyping()) {
             drawSwipeTrail(canvas)
+        } else {
+            drawKeptTrail(canvas)
         }
+    }
+
+    /** Last swipe's trail, kept visible until the next touch (setting lives on the Swipe Training screen). */
+    private fun drawKeptTrail(canvas: Canvas) {
+        if (!SwipeEndCorrector.keepTrail) return
+        val pts = SwipeEndCorrector.lastTrail ?: return
+        if (pts.size < 2) return
+        val paint = _swipeTrailPaint ?: return
+        _swipeTrailPath.rewind()
+        _swipeTrailPath.moveTo(pts[0].x, pts[0].y)
+        for (i in 1 until pts.size) _swipeTrailPath.lineTo(pts[i].x, pts[i].y)
+        canvas.drawPath(_swipeTrailPath, paint)
     }
 
     /**

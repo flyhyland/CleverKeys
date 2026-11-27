@@ -118,6 +118,7 @@ class NeuralSwipeTypingEngine(
         return try {
             // Raw swipe goes to the training screen (see SwipeEndCorrector).
             SwipeEndCorrector.listener?.invoke(input)
+            SwipeEndCorrector.showTrail(input)
             val result = neuralPredictor.predict(input)
 
             if (result != null) {

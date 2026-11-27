@@ -79,6 +79,12 @@ class SwipeEndTrainingActivity : Activity() {
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setEnabled(this@SwipeEndTrainingActivity, on) }
         })
 
+        root.addView(Switch(this).apply {
+            text = "Keep the swipe trail on screen until I touch the keyboard again"
+            isChecked = SwipeEndCorrector.keepTrail
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setKeepTrail(this@SwipeEndTrainingActivity, on) }
+        })
+
         root.addView(Button(this).apply {
             text = "Delete all saved training data"
             setOnClickListener {

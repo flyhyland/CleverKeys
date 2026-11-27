@@ -61,6 +61,25 @@ object SwipeEndCorrector {
     @Volatile @JvmField var listener: ((SwipeInput) -> Unit)? = null
     @Volatile @JvmField var enabled: Boolean = true
 
+    /** Keep the last swipe's trail on screen until the next touch (for checking where you really swipe). */
+    @Volatile @JvmField var keepTrail: Boolean = false
+    @Volatile @JvmField var lastTrail: List<PointF>? = null
+    @Volatile @JvmField var onTrail: (() -> Unit)? = null
+
+    /** Called by the engine with every swipe; stores a copy of the trail when "keep trail" is on. */
+    fun showTrail(input: SwipeInput) {
+        if (!keepTrail) return
+        lastTrail = ArrayList(input.coordinates)
+        onTrail?.invoke()
+    }
+
+    fun setKeepTrail(context: Context, on: Boolean) {
+        keepTrail = on
+        if (!on) { lastTrail = null; onTrail?.invoke() }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("keep_trail", on).apply()
+    }
+
     /** Offset of the most recently recorded training swipe (pixels, end minus key centre). */
     @Volatile @JvmField var lastOffsetX = 0f
     @Volatile @JvmField var lastOffsetY = 0f
@@ -72,6 +91,7 @@ object SwipeEndCorrector {
         try {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             enabled = prefs.getBoolean(KEY_ENABLED, true)
+            keepTrail = prefs.getBoolean("keep_trail", false)
             val json = prefs.getString(KEY_SAMPLES, null) ?: return
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
