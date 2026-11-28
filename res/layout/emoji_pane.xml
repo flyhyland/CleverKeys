@@ -14,7 +14,7 @@
       android:gravity="center_vertical"
       android:paddingStart="8dp"
       android:paddingEnd="4dp"
-      android:background="?attr/colorKey">
+      android:background="#262626">
 
     <EditText
         android:id="@+id/emoji_search_input"
@@ -66,13 +66,13 @@
       android:orientation="horizontal"
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
-      android:background="?attr/colorKey"/>
+      android:background="#262626"/>
 
   <!-- Divider between categories and emoji grid -->
   <View
       android:layout_width="match_parent"
       android:layout_height="1dp"
-      android:background="?attr/clipboard_divider_color"/>
+      android:background="#3B3B3B"/>
 
   <!-- Emoji grid - fills remaining space -->
   <FrameLayout
@@ -89,7 +89,7 @@
         android:columnWidth="45sp"
         android:verticalSpacing="4dp"
         android:horizontalSpacing="2dp"
-        android:background="?attr/colorKeyboard"/>
+        android:background="#101010"/>
 
     <!-- No results message (hidden by default) -->
     <TextView
@@ -101,10 +101,47 @@
         android:textColor="?attr/colorSubLabel"
         android:textSize="16sp"
         android:visibility="gone"
-        android:background="?attr/colorKeyboard"/>
+        android:background="#101010"/>
 
   </FrameLayout>
 
-  <!-- Note: Bottom row keyboard removed - main keyboard is visible below content pane -->
+  <!-- Bottom row: back to letters, and backspace. The emoji pane replaces the keys. -->
+  <LinearLayout
+      android:id="@+id/emoji_bottom_bar"
+      android:layout_width="match_parent"
+      android:layout_height="52dp"
+      android:orientation="horizontal"
+      android:gravity="center_vertical"
+      android:paddingStart="8dp"
+      android:paddingEnd="8dp"
+      android:background="#101010">
+
+    <Button
+        android:id="@+id/emoji_abc_button"
+        android:layout_width="72dp"
+        android:layout_height="40dp"
+        android:text="ABC"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:textAllCaps="false"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:padding="0dp" />
+
+    <View
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_weight="1" />
+
+    <ImageButton
+        android:id="@+id/emoji_backspace_button"
+        android:layout_width="72dp"
+        android:layout_height="40dp"
+        android:src="@android:drawable/ic_input_delete"
+        android:tint="#FFFFFF"
+        android:contentDescription="Backspace"
+        android:scaleType="centerInside" />
+
+  </LinearLayout>
 
 </LinearLayout>
