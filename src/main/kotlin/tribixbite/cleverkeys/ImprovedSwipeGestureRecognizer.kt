@@ -104,11 +104,14 @@ open class ImprovedSwipeGestureRecognizer {
     /**
      * Add a point to the current swipe path with improved filtering
      */
+    /** When > 0, addPoint uses this as the sample's time (for touch samples bundled into one event). */
+    @Volatile @JvmField var timeOverrideMs: Long = 0L
+
     fun addPoint(x: Float, y: Float, key: KeyboardData.Key?) {
         if (_rawPath.isEmpty())
             return
         
-        val now = System.currentTimeMillis()
+        val now = if (timeOverrideMs > 0L) timeOverrideMs else System.currentTimeMillis()
         val timeSinceLastPoint = now - _lastPointTime
 
         // Duplicate or backward timestamp - skip without moving the anchor.

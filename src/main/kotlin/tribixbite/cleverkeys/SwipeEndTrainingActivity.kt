@@ -80,6 +80,12 @@ class SwipeEndTrainingActivity : Activity() {
         })
 
         root.addView(Switch(this).apply {
+            text = "Fast mode: answer straight away when sure, skipping the slow step"
+            isChecked = SwipeEndCorrector.fastMode
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setFastMode(this@SwipeEndTrainingActivity, on) }
+        })
+
+        root.addView(Switch(this).apply {
             text = "Keep the swipe trail on screen until I touch the keyboard again"
             isChecked = SwipeEndCorrector.keepTrail
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setKeepTrail(this@SwipeEndTrainingActivity, on) }

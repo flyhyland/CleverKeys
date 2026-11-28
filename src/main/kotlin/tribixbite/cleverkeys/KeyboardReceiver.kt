@@ -74,6 +74,7 @@ class KeyboardReceiver(
 
     // Track if content pane is showing (to reset on keyboard hide)
     private var isContentPaneShowing: Boolean = false
+    private var lastKeyboardHeight: Int = 0
 
     // Track which pane is currently visible for toggle behavior
     private var currentPaneType: PaneType = PaneType.NONE
@@ -123,12 +124,14 @@ class KeyboardReceiver(
      * Show content pane and hide suggestion bar.
      * Uses simple view swapping in topPane.
      */
-    private fun showContentPane() {
+    private fun showContentPane(height: Int = contentPaneHeight, coverKeys: Boolean = false) {
         val top = topPane ?: return
         val content = contentPaneContainer ?: return
         val scroll = scrollView ?: return
 
-        SuggestionBarInitializer.switchToContentPaneMode(top, content, scroll, contentPaneHeight)
+        SuggestionBarInitializer.switchToContentPaneMode(top, content, scroll, height)
+        // The emoji pane takes over the key area; other panes sit above the keys.
+        keyboardView.visibility = if (coverKeys) View.GONE else View.VISIBLE
         isContentPaneShowing = true
     }
 
@@ -140,6 +143,7 @@ class KeyboardReceiver(
         // CRITICAL: Always reset state flag, even if views are null
         // Otherwise toggle logic will think pane is still showing
         isContentPaneShowing = false
+        keyboardView.visibility = View.VISIBLE
 
         val top = topPane
         val content = contentPaneContainer
@@ -211,6 +215,10 @@ class KeyboardReceiver(
                 // Always inflate fresh to avoid stale view issues after app switch
                 emojiPane = keyboard2.inflate_view(R.layout.emoji_pane) as ViewGroup
 
+                // The emoji pane replaces the keys, so it gets the pane height plus the keyboard height.
+                if (keyboardView.height > 0) lastKeyboardHeight = keyboardView.height
+                val emojiTotalHeight = contentPaneHeight + (if (lastKeyboardHeight > 0) lastKeyboardHeight else contentPaneHeight)
+
                 // Capture for null safety
                 val pane = emojiPane
 
@@ -222,10 +230,10 @@ class KeyboardReceiver(
                     // Set pane with explicit height
                     pane?.layoutParams = android.widget.FrameLayout.LayoutParams(
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        contentPaneHeight
+                        emojiTotalHeight
                     )
                     container.addView(pane)
-                    showContentPane()
+                    showContentPane(emojiTotalHeight, true)
                 } ?: run {
                     // Fallback for when predictions disabled (no container)
                     if (pane != null) {
@@ -258,6 +266,61 @@ class KeyboardReceiver(
                     // #41 v10: Close button callback to return to keyboard
                     emojiSearchManager?.setOnCloseCallback {
                         handle_event_key(KeyValue.Event.SWITCH_BACK_EMOJI)
+                    }
+
+                    // Bottom row: ABC (back to letters) and backspace (holds to repeat).
+                    val keyBg = { GradientDrawable().apply {
+                        setColor(0xFF171717.toInt())
+                        cornerRadius = 8f * keyboard2.resources.displayMetrics.density
+                    } }
+                    // Tapping the search box brings the letter keys back so you can type a search.
+                    pane.findViewById<View>(R.id.emoji_search_input)?.setOnTouchListener { _, ev ->
+                        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                            pane.findViewById<View>(R.id.emoji_bottom_bar)?.visibility = View.GONE
+                            pane.layoutParams = android.widget.FrameLayout.LayoutParams(
+                                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                                contentPaneHeight
+                            )
+                            showContentPane(contentPaneHeight, false)
+                        }
+                        false
+                    }
+                    pane.findViewById<View>(R.id.emoji_abc_button)?.let { abc ->
+                        abc.background = keyBg()
+                        abc.setOnClickListener { handle_event_key(KeyValue.Event.SWITCH_BACK_EMOJI) }
+                    }
+                    pane.findViewById<View>(R.id.emoji_backspace_button)?.let { back ->
+                        back.background = keyBg()
+                        val searchBox = pane.findViewById<EditText>(R.id.emoji_search_input)
+                        val deleteOnce = {
+                            if (searchBox?.text?.isNotEmpty() == true) {
+                                // Something typed in the emoji search: delete from that first.
+                                emojiSearchManager?.backspaceSearch()
+                            } else {
+                                keyboard2.currentInputConnection?.let { ic ->
+                                    ic.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+                                    ic.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DEL))
+                                }
+                            }
+                        }
+                        val repeatHandler = Handler(android.os.Looper.getMainLooper())
+                        val repeatDelete = object : Runnable {
+                            override fun run() {
+                                deleteOnce()
+                                repeatHandler.postDelayed(this, 60)
+                            }
+                        }
+                        back.setOnTouchListener { _, ev ->
+                            when (ev.actionMasked) {
+                                android.view.MotionEvent.ACTION_DOWN -> {
+                                    deleteOnce()
+                                    repeatHandler.postDelayed(repeatDelete, 400)
+                                }
+                                android.view.MotionEvent.ACTION_UP,
+                                android.view.MotionEvent.ACTION_CANCEL -> repeatHandler.removeCallbacks(repeatDelete)
+                            }
+                            true
+                        }
                     }
                 }
             }

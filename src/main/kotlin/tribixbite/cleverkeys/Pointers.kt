@@ -332,7 +332,7 @@ class Pointers(
                 gestureType
             }
 
-            Log.d(
+            if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
                 "Pointers", "Gesture classified as: $gestureType (effective=$effectiveGestureType) " +
                     "(hasLeftKey=${ptr.hasLeftStartingKey} " +
                     "distance=$totalDistance " +
@@ -349,7 +349,7 @@ class Pointers(
                 return
             } else {
                 // This is a TAP - check for short gesture (within-key directional swipe)
-                Log.d(
+                if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
                     "Pointers", "TAP path: short_gestures=${_config.short_gestures_enabled} " +
                         "hasLeftKey=${ptr.hasLeftStartingKey} " +
                         "pathSize=${swipePath?.size ?: 0} " +
@@ -394,7 +394,7 @@ class Pointers(
                     // By checking max explicitly here, swipes exceeding max fall through to neural prediction.
                     val maxDistance = _config.short_gesture_max_distance.toPx(keyHypotenuse)
 
-                    Log.d(
+                    if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
                         "Pointers", "Short gesture check: distance=$distance " +
                             "minDistance=$minDistance maxDistance=$maxDistance " +
                             "(min=${_config.short_gesture_min_distance} max=${_config.short_gesture_max_distance} of $keyHypotenuse) " +
@@ -414,7 +414,7 @@ class Pointers(
                         val posNames = arrayOf("c", "nw", "ne", "sw", "se", "w", "e", "n", "s")
                         val posName = if (keyIndex in posNames.indices) posNames[keyIndex] else "?"
 
-                        Log.d(
+                        if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
                             "Pointers", String.format(
                                 "SHORT_SWIPE: key=%s dx=%.1f dy=%.1f dist=%.1f angle=%.1f° dir=%d→idx=%d(%s)",
                                 ptr.key.keys[0], dx, dy, distance, angleDeg, direction, keyIndex, posName
@@ -458,7 +458,7 @@ class Pointers(
                             getNearestKeyAtDirection(ptr, direction)
                         }
 
-                        Log.d(
+                        if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
                             "Pointers", String.format(
                                 "SHORT_SWIPE_RESULT: dir=%d found=%s wordCandidate=%b",
                                 direction, gestureValue?.toString() ?: "null", isWordCandidate
@@ -769,7 +769,7 @@ class Pointers(
         ptr.lastX = x
         ptr.lastY = y
 
-        Log.d(
+        if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
             "Pointers", "onTouchMove: id=$pointerId pos=($x,$y) " +
                 "value=${ptr.value} " +
                 "hasLeftKey=${ptr.hasLeftStartingKey} " +
@@ -870,7 +870,7 @@ class Pointers(
         val isShortGestureKey = _config.short_gestures_enabled && activePointers == 1 && ptrValue != null
         val shouldCollectPath = isSwipeTypingKey || isShortGestureKey
 
-        Log.d(
+        if (BuildConfig.ENABLE_VERBOSE_LOGGING) Log.d(
             "Pointers", "Path collection check: " +
                 "swipeEnabled=${_config.swipe_typing_enabled} " +
                 "shortGesturesEnabled=${_config.short_gestures_enabled} " +

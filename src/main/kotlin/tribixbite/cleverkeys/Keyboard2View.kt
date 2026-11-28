@@ -2,6 +2,7 @@ package tribixbite.cleverkeys
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Insets
 import android.graphics.Paint
@@ -9,6 +10,7 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import kotlin.math.hypot
 import android.inputmethodservice.InputMethodService
 import android.os.Build.VERSION
 import android.util.AttributeSet
@@ -1082,6 +1084,16 @@ class Keyboard2View @JvmOverloads constructor(
                     _pointers.onTouchDown(tx, ty, event.getPointerId(p), key)
             }
             MotionEvent.ACTION_MOVE -> {
+                // Android bundles several finger positions into one event, especially on fast swipes.
+                // Feed those in-between positions too (oldest first), each with its real time.
+                val recognizer = _pointers._swipeRecognizer
+                val nowMs = System.currentTimeMillis()
+                for (h in 0 until event.historySize) {
+                    recognizer?.timeOverrideMs = nowMs - (event.eventTime - event.getHistoricalEventTime(h))
+                    for (p in 0 until event.pointerCount)
+                        _pointers.onTouchMove(event.getHistoricalX(p, h), event.getHistoricalY(p, h), event.getPointerId(p))
+                }
+                recognizer?.timeOverrideMs = 0L
                 for (p in 0 until event.pointerCount)
                     _pointers.onTouchMove(event.getX(p), event.getY(p), event.getPointerId(p))
             }
@@ -1411,6 +1423,56 @@ class Keyboard2View @JvmOverloads constructor(
         _swipeTrailPath.moveTo(pts[0].x, pts[0].y)
         for (i in 1 until pts.size) _swipeTrailPath.lineTo(pts[i].x, pts[i].y)
         canvas.drawPath(_swipeTrailPath, paint)
+        val dens = resources.displayMetrics.density
+
+        // Green arrowhead where the swipe started, red where it ended.
+        drawArrowHead(canvas, pts[0].x, pts[0].y, pts, 0, 16f * dens, _arrowStartPaint)
+        drawArrowHead(canvas, pts[pts.size - 1].x, pts[pts.size - 1].y, pts, pts.size - 2, 16f * dens, _arrowEndPaint)
+    }
+
+    /** Chevron at (x, y) pointing along the trail, direction taken from a short stretch around index [i]. */
+    private fun drawArrowHead(canvas: Canvas, x: Float, y: Float, pts: List<PointF>, i: Int, size: Float, paint: Paint) {
+        var j = i + 1
+        var from = i.coerceAtLeast(0)
+        // Look ahead to a point a little way along, so tiny jitters don't spin the arrow.
+        while (j < pts.size - 1 && hypot(pts[j].x - x, pts[j].y - y) < size) j++
+        j = j.coerceAtMost(pts.size - 1)
+        if (j == from) from = (j - 1).coerceAtLeast(0)
+        var dx = pts[j].x - pts[from].x
+        var dy = pts[j].y - pts[from].y
+        val len = hypot(dx, dy)
+        if (len <= 0f) return
+        dx /= len
+        dy /= len
+        val ang = 0.5f // about 28 degrees each side
+        val c = kotlin.math.cos(ang)
+        val sn = kotlin.math.sin(ang)
+        // Rotate the reversed direction by +/- ang to get the two chevron arms.
+        val bx = -dx
+        val by = -dy
+        canvas.drawLine(x, y, x + (bx * c - by * sn) * size, y + (bx * sn + by * c) * size, paint)
+        canvas.drawLine(x, y, x + (bx * c + by * sn) * size, y + (-bx * sn + by * c) * size, paint)
+    }
+
+    private fun arrowPaintOf(argb: Int, widthDp: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = argb
+        style = Paint.Style.STROKE
+        strokeWidth = widthDp * Resources.getSystem().displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val _arrowStartPaint = arrowPaintOf(0xFF30D158.toInt(), 5f)
+    private val _arrowEndPaint = arrowPaintOf(0xFFFF453A.toInt(), 5f)
+
+    private val _arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * Resources.getSystem().displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val _startDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFD60A.toInt()
+        style = Paint.Style.FILL
     }
 
     /**

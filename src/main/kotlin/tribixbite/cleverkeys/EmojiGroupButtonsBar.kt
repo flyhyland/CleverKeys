@@ -29,8 +29,11 @@ class EmojiGroupButtonsBar(context: Context, attrs: AttributeSet) : LinearLayout
         )
 
         // Add group buttons for each emoji category
+        val glyphTest = android.graphics.Paint()
         for (i in 0 until Emoji.getNumGroups()) {
-            val first = Emoji.getEmojisByGroup(i)[0]
+            val group = Emoji.getEmojisByGroup(i)
+            // Use the first emoji this phone can actually draw (avoids a blank box icon).
+            val first = group.firstOrNull { glyphTest.hasGlyph(it.kv().getString()) } ?: group[0]
             addView(
                 EmojiGroupButton(context, i, first.kv().getString()),
                 LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)

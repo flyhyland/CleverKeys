@@ -119,6 +119,9 @@ class NeuralSwipeTypingEngine(
             // Raw swipe goes to the training screen (see SwipeEndCorrector).
             SwipeEndCorrector.listener?.invoke(input)
             SwipeEndCorrector.showTrail(input)
+            // Fast path: shape matching against common words; skips the neural network when sure.
+            val fast = SwipeEndCorrector.fastPredict(input) { f, l, n -> neuralPredictor.wordsWithEnds(f, l, n) }
+            if (fast != null) return fast
             val result = neuralPredictor.predict(input)
 
             if (result != null) {
@@ -194,7 +197,26 @@ class NeuralSwipeTypingEngine(
     fun setRealKeyPositions(realPositions: Map<Char, PointF>?) {
         SwipeEndCorrector.keyPositions = realPositions
         neuralPredictor.setRealKeyPositions(realPositions)
+        warmUpWordIndex()
         Log.d(TAG, "Set key positions: ${realPositions?.size ?: 0} keys")
+    }
+
+    private var warmingUp = false
+
+    /** Builds the dictionary index in the background so the first swipe isn't slow. */
+    private fun warmUpWordIndex() {
+        if (warmingUp) return
+        warmingUp = true
+        Thread {
+            try {
+                for (attempt in 0 until 40) {
+                    if (neuralPredictor.wordsWithEnds('t', 'e', 1).isNotEmpty()) break
+                    Thread.sleep(500)
+                }
+            } catch (e: Exception) {
+                // best effort only
+            }
+        }.start()
     }
 
     /**
