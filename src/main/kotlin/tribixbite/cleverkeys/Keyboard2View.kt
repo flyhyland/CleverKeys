@@ -1088,12 +1088,15 @@ class Keyboard2View @JvmOverloads constructor(
                 // Feed those in-between positions too (oldest first), each with its real time.
                 val recognizer = _pointers._swipeRecognizer
                 val nowMs = System.currentTimeMillis()
-                for (h in 0 until event.historySize) {
-                    recognizer?.timeOverrideMs = nowMs - (event.eventTime - event.getHistoricalEventTime(h))
-                    for (p in 0 until event.pointerCount)
-                        _pointers.onTouchMove(event.getHistoricalX(p, h), event.getHistoricalY(p, h), event.getPointerId(p))
+                try {
+                    for (h in 0 until event.historySize) {
+                        recognizer?.timeOverrideMs = nowMs - (event.eventTime - event.getHistoricalEventTime(h))
+                        for (p in 0 until event.pointerCount)
+                            _pointers.onTouchMove(event.getHistoricalX(p, h), event.getHistoricalY(p, h), event.getPointerId(p))
+                    }
+                } finally {
+                    recognizer?.timeOverrideMs = 0L
                 }
-                recognizer?.timeOverrideMs = 0L
                 for (p in 0 until event.pointerCount)
                     _pointers.onTouchMove(event.getX(p), event.getY(p), event.getPointerId(p))
             }

@@ -52,6 +52,10 @@ open class ImprovedSwipeGestureRecognizer {
 
     // For velocity-based filtering
     private var _recentVelocity: Float = 0f
+    // Position/time of the previous real (non-bundled) sample, for key filtering.
+    private var _lastRealX: Float = 0f
+    private var _lastRealY: Float = 0f
+    private var _lastRealTime: Long = 0L
 
     // v1.2.8: Track shift state at swipe START for proper autocap behavior after period
     // This captures the shift state when the user begins swiping, not when they lift their finger
@@ -88,6 +92,9 @@ open class ImprovedSwipeGestureRecognizer {
         _startTime = System.currentTimeMillis()
         _lastPointTime = _startTime
         _timestamps.add(_startTime)
+        _lastRealX = x
+        _lastRealY = y
+        _lastRealTime = _startTime
         
         // Only register starting key if it's alphabetic
         if (key != null && isValidAlphabeticKey(key)) {
@@ -111,7 +118,11 @@ open class ImprovedSwipeGestureRecognizer {
         if (_rawPath.isEmpty())
             return
         
-        val now = if (timeOverrideMs > 0L) timeOverrideMs else System.currentTimeMillis()
+        // Samples bundled into one touch event ("history") only sharpen the path shape. Key
+        // registration and the speed filter keep working per real event, as they always did,
+        // otherwise every key looks like it was flown over too fast and no swipe is recognised.
+        val isHistory = timeOverrideMs > 0L
+        val now = if (isHistory) timeOverrideMs else max(System.currentTimeMillis(), _lastPointTime + 1)
         val timeSinceLastPoint = now - _lastPointTime
 
         // Duplicate or backward timestamp - skip without moving the anchor.
@@ -127,21 +138,36 @@ open class ImprovedSwipeGestureRecognizer {
         // sample resumes normally; skipping this one avoids a pause-spanning path segment.
         if (timeSinceLastPoint > MAX_POINT_INTERVAL_MS) {
             _lastPointTime = now
+            if (!isHistory) {
+                _lastRealX = x
+                _lastRealY = y
+                _lastRealTime = now
+            }
             return
         }
-        
+
         val lastRawPoint = _rawPath.last()
         val dx = x - lastRawPoint.x
         val dy = y - lastRawPoint.y
         val distance = sqrt(dx * dx + dy * dy)
-        
+
+        // Movement and time since the previous real (non-bundled) sample.
+        val evDx = x - _lastRealX
+        val evDy = y - _lastRealY
+        val evDist = sqrt(evDx * evDx + evDy * evDy)
+        val evDt = max(1L, now - _lastRealTime)
+
         // Ignore tiny movements (noise)
-        if (distance < NOISE_THRESHOLD) {
+        if (isHistory) {
+            if (distance < NOISE_THRESHOLD) return
+        } else if (evDist < NOISE_THRESHOLD) {
             return
         }
-        
-        // Calculate velocity
-        _recentVelocity = (distance / timeSinceLastPoint) * 1000f // pixels per second
+
+        // Calculate velocity (per real event)
+        if (!isHistory) {
+            _recentVelocity = (evDist / evDt) * 1000f // pixels per second
+        }
 
         // Add raw point (using object pool)
         _rawPath.add(TrajectoryObjectPool.obtainPointF(x, y))
@@ -152,7 +178,7 @@ open class ImprovedSwipeGestureRecognizer {
         // Apply smoothing (also uses object pool)
         val smoothedPoint = applySmoothing(x, y)
         _smoothedPath.add(smoothedPoint)
-        
+
         // Check if this should be considered swipe typing.
         // NOTE: this runs BEFORE registerKeyWithFiltering below, so a key registered by
         // THIS sample is not seen until the next sample's promotion check. Touch-up paths
@@ -160,10 +186,15 @@ open class ImprovedSwipeGestureRecognizer {
         if (!_isSwipeTyping && _totalDistance > MIN_SWIPE_DISTANCE) {
             _isSwipeTyping = shouldConsiderSwipeTyping()
         }
-        
-        // Process key registration with improved filtering
-        if (key != null && isValidAlphabeticKey(key)) {
-            registerKeyWithFiltering(key, distance, timeSinceLastPoint)
+
+        if (!isHistory) {
+            // Process key registration with improved filtering
+            if (key != null && isValidAlphabeticKey(key)) {
+                registerKeyWithFiltering(key, evDist, evDt)
+            }
+            _lastRealX = x
+            _lastRealY = y
+            _lastRealTime = now
         }
     }
     
