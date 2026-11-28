@@ -274,10 +274,11 @@ android {
       applicationIdSuffix '.debug'
       minifyEnabled false
       shrinkResources false
-      debuggable true
-      resValue "string", "app_name", "CleverKeys (Debug)"
-      resValue "bool", "debug_logs", "true"
-      buildConfigField "boolean", "ENABLE_VERBOSE_LOGGING", "true"
+      // Speed: run as a normal (non-debuggable) app with logging off. Still the .debug app, same signing.
+      debuggable false
+      resValue "string", "app_name", "CleverKeys"
+      resValue "bool", "debug_logs", "false"
+      buildConfigField "boolean", "ENABLE_VERBOSE_LOGGING", "false"
       signingConfig signingConfigs.debug
     }
   }
