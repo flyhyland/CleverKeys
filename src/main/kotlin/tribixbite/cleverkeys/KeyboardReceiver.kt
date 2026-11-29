@@ -81,6 +81,73 @@ class KeyboardReceiver(
 
     private enum class PaneType { NONE, EMOJI, CLIPBOARD, GIF }
 
+    // Emoji-on-the-keys mode: the keyboard's own keys become emoji, page by page.
+    private var emojiKeysActive: Boolean = false
+    private var emojiPage: Int = 0
+    private var emojiPages: List<List<String>>? = null
+
+    /** Emoji grouped into pages of 30 (never mixing categories), only ones this phone can draw. */
+    private fun buildEmojiPages(): List<List<String>> {
+        emojiPages?.let { return it }
+        Emoji.init(keyboard2.resources)
+        val paint = android.graphics.Paint()
+        val pages = ArrayList<List<String>>()
+        for (g in 0 until Emoji.getNumGroups()) {
+            val items = ArrayList<String>()
+            val seen = HashSet<String>()
+            for (e in Emoji.getEmojisByGroup(g)) {
+                val s = e.kv().getString()
+                // Skip skin-tone variants (the plain yellow one is enough) and anything this phone can't draw.
+                var tone = false
+                var ci = 0
+                while (ci < s.length) {
+                    val cp = s.codePointAt(ci)
+                    if (cp in 0x1F3FB..0x1F3FF) { tone = true; break }
+                    ci += Character.charCount(cp)
+                }
+                if (tone) continue
+                if (Build.VERSION.SDK_INT >= 23 && !paint.hasGlyph(s)) continue
+                if (seen.add(s)) items.add(s)
+            }
+            var i = 0
+            while (i < items.size) {
+                pages.add(items.subList(i, minOf(i + 30, items.size)))
+                i += 30
+            }
+        }
+        emojiPages = pages
+        return pages
+    }
+
+    /** Shows the current emoji page on the keyboard's own keys. Returns false if it couldn't. */
+    private fun showEmojiKeys(): Boolean {
+        val pages = buildEmojiPages()
+        if (pages.isEmpty()) return false
+        emojiPage = ((emojiPage % pages.size) + pages.size) % pages.size
+        val items = pages[emojiPage]
+        val sb = StringBuilder()
+        sb.append("<keyboard bottom_row=\"false\" locale_extra_keys=\"false\" embedded_number_row=\"false\">")
+        for (r in 0 until 3) {
+            sb.append("<row>")
+            for (c in 0 until 10) {
+                val idx = r * 10 + c
+                if (idx < items.size) sb.append("<key key0=\"").append(items[idx]).append("\"/>")
+            }
+            sb.append("</row>")
+        }
+        sb.append("<row>")
+        sb.append("<key width=\"2\" key0=\"switch_text\"/>")
+        sb.append("<key width=\"1.5\" key0=\"switch_backward\"/>")
+        sb.append("<key width=\"3\" key0=\"space\"/>")
+        sb.append("<key width=\"1.5\" key0=\"switch_forward\"/>")
+        sb.append("<key width=\"2\" key0=\"backspace\"/>")
+        sb.append("</row></keyboard>")
+        val kb = KeyboardData.load_string(sb.toString()) ?: return false
+        emojiKeysActive = true
+        keyboardView.setKeyboard(layoutManager.setSpecialLayout(kb))
+        return true
+    }
+
     // #41: Emoji search manager (uses suggestion bar for status display)
     private var emojiSearchManager: EmojiSearchManager? = null
 
@@ -169,6 +236,10 @@ class KeyboardReceiver(
 
         // Always reset pane type to prevent toggle issues
         currentPaneType = PaneType.NONE
+        if (emojiKeysActive) {
+            emojiKeysActive = false
+            layoutManager.clearSpecialLayout()
+        }
         emojiSearchManager?.onPaneClosed()
         clipboardManager.resetSearchOnHide()
         // Clear GIF search state so isGifPaneOpen() returns false
@@ -194,6 +265,7 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_TEXT -> {
+                emojiKeysActive = false
                 keyboardView.setKeyboard(layoutManager.clearSpecialLayout())
             }
 
@@ -206,6 +278,15 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_EMOJI -> {
+                // Emoji key again while emoji keys are showing: back to letters.
+                if (emojiKeysActive) {
+                    emojiKeysActive = false
+                    keyboardView.setKeyboard(layoutManager.clearSpecialLayout())
+                    return
+                }
+                // The keyboard's own keys become emoji. The old pane below is only a fallback.
+                if (currentPaneType == PaneType.NONE && showEmojiKeys()) return
+
                 // Toggle behavior: if emoji pane already visible, close it
                 if (currentPaneType == PaneType.EMOJI && isContentPaneShowing) {
                     handle_event_key(KeyValue.Event.SWITCH_BACK_EMOJI)
@@ -527,12 +608,14 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_FORWARD -> {
+                if (emojiKeysActive) { emojiPage++; showEmojiKeys(); return }
                 if (layoutManager.getLayoutCount() > 1) {
                     keyboardView.setKeyboard(layoutManager.incrTextLayout(1))
                 }
             }
 
             KeyValue.Event.SWITCH_BACKWARD -> {
+                if (emojiKeysActive) { emojiPage--; showEmojiKeys(); return }
                 if (layoutManager.getLayoutCount() > 1) {
                     keyboardView.setKeyboard(layoutManager.incrTextLayout(-1))
                 }

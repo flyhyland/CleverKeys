@@ -912,15 +912,17 @@ class InputCoordinator(
                         false
                     }
 
-                    if (config.autocorrect_enabled && text == " " && !inTermuxApp) {
+                    // Also correct the last word of a sentence: when . , ! ? ; : follows it.
+                    val endsWithPunctuation = text.length == 1 && text[0] in ".,!?;:"
+                    if (config.autocorrect_enabled && (text == " " || endsWithPunctuation) && !inTermuxApp) {
                         predictionCoordinator.getWordPredictor()?.autoCorrect(completedWord)?.let { correctedWord ->
                             // If correction was made, replace the typed word
                             if (correctedWord != completedWord && ic != null) {
-                                // Delete the typed word + space (already committed)
+                                // Delete the typed word + space or punctuation (already committed)
                                 ic.deleteSurroundingText(completedWord.length + 1, 0)
 
-                                // Insert the corrected word WITH trailing space (normal apps only)
-                                ic.commitText("$correctedWord ", 1)
+                                // Insert the corrected word with the same space / punctuation after it
+                                ic.commitText(correctedWord + text, 1)
 
                                 // Update context with corrected word
                                 updateContext(correctedWord)

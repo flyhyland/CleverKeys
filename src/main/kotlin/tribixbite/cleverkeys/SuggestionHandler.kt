@@ -392,6 +392,13 @@ class SuggestionHandler(
             return
         }
 
+        // Tap on the highlighted "what I typed" word after an autocorrect: put it back.
+        if (word.startsWith("undo_orig:")) {
+            val parts = word.removePrefix("undo_orig:").split('\u0001')
+            if (parts.size == 2) revertToOriginal(parts[0], parts[1], ic)
+            return
+        }
+
         // #42: Check if this is an exact typed word tap (exact_add: prefix)
         // Commits the word and adds it to dictionary
         if (word.startsWith("exact_add:")) {
@@ -850,6 +857,31 @@ class SuggestionHandler(
      * @param ic InputConnection for text manipulation
      * @param editorInfo Editor info for app detection
      */
+    /** Replaces the corrected word just before the cursor (plus any space/punctuation after it) with what was typed. */
+    private fun revertToOriginal(original: String, corrected: String, ic: InputConnection?) {
+        val inputConnection = ic ?: return
+        val before = inputConnection.getTextBeforeCursor(corrected.length + 3, 0)?.toString() ?: return
+        val idx = before.lastIndexOf(corrected)
+        val after = if (idx >= 0) before.substring(idx + corrected.length) else ""
+        if (idx < 0 || after.length > 2) {
+            // The corrected word is no longer right there (it was edited): nothing safe to replace.
+            suggestionBar?.clearSuggestions()
+            return
+        }
+        inputConnection.deleteSurroundingText(corrected.length + after.length, 0)
+        inputConnection.commitText(original + after, 1)
+        updateContext(original)
+        // So it won't be corrected again
+        predictionCoordinator.getDictionaryManager()?.addUserWord(original)
+        predictionCoordinator.refreshCustomWords()
+        contextTracker.clearAutocorrectTracking()
+        contextTracker.clearLastAutoInsertedWord()
+        contextTracker.setLastCommitSource(PredictionSource.CANDIDATE_SELECTION)
+        AutocorrectHistory.clear()
+        specialPromptActive = false
+        suggestionBar?.clearSuggestions()
+    }
+
     private fun handleAutocorrectUndo(
         tappedWord: String,
         originalWord: String,
@@ -1021,8 +1053,10 @@ class SuggestionHandler(
                         ic?.getTextBeforeCursor(72, 0)
                     )
 
+                    // Also correct the last word of a sentence: when . , ! ? ; : follows it.
+                    val endsWithPunctuation = text.length == 1 && text[0] in ".,!?;:"
                     if (config.autocorrect_enabled && predictionCoordinator.getWordPredictor() != null &&
-                        text == " " && !inTermuxApp && !inNonProseToken) {
+                        (text == " " || endsWithPunctuation) && !inTermuxApp && !inNonProseToken) {
                         var correctedWord = predictionCoordinator.getWordPredictor()?.autoCorrect(completedWord)
 
                         // If correction was made, replace the typed word
@@ -1042,8 +1076,12 @@ class SuggestionHandler(
                                 // Delete the typed word + space (already committed)
                                 inputConnection.deleteSurroundingText(completedWord.length + 1, 0)
 
-                                // Insert the corrected word WITH trailing space (normal apps only)
-                                inputConnection.commitText("$correctedWord ", 1)
+                                // Insert the corrected word with the same space / punctuation after it
+                                inputConnection.commitText(correctedWord + text, 1)
+
+                                // Remember it so backspace can turn it back into what was typed
+                                AutocorrectHistory.record(completedWord, correctedWord, text,
+                                    inputConnection.getTextBeforeCursor(80, 0))
 
                                 // Update context with corrected word
                                 updateContext(correctedWord)
@@ -1063,11 +1101,19 @@ class SuggestionHandler(
                                 currentPredictionTask?.cancel(true)
                                 specialPromptActive = true
 
-                                // Show original word as first suggestion for easy undo
-                                suggestionBar?.setSuggestionsWithScores(
-                                    listOf(completedWord, correctedWord), // Original word first for undo
-                                    listOf(0, 0)
-                                )
+                                // Show the original word for easy undo. In "just delete" mode the
+                                // original is offered highlighted (tap it to put it back).
+                                if (SwipeEndCorrector.backspaceRevert) {
+                                    suggestionBar?.setSuggestionsWithScores(
+                                        listOf(completedWord, correctedWord), // Original word first for undo
+                                        listOf(0, 0)
+                                    )
+                                } else {
+                                    suggestionBar?.setSuggestionsWithScores(
+                                        listOf(correctedWord, "undo_orig:$completedWord\u0001$correctedWord"),
+                                        listOf(0, 0)
+                                    )
+                                }
 
                                 // Reset prediction state
                                 predictionCoordinator.getWordPredictor()?.reset()

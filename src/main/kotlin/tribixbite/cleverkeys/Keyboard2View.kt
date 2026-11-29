@@ -1574,6 +1574,13 @@ class Keyboard2View @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        SwipeEndCorrector.lastTrail = null
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        // Keyboard hidden: forget the kept swipe trail.
+        if (visibility != View.VISIBLE) SwipeEndCorrector.lastTrail = null
     }
 
     /** Draw borders and background of the key. */
@@ -1643,6 +1650,8 @@ class Keyboard2View @JvmOverloads constructor(
                 return _theme.activatedColor
             }
         }
+        // Samsung look: shift / backspace / enter icons are bright, not dimmed like secondary labels.
+        if (!sublabel && samsungKeyColor(k, false) != 0) return _theme.labelColor
         if (k.hasFlagsAny(KeyValue.FLAG_SECONDARY or KeyValue.FLAG_GREYED)) {
             if (k.hasFlagsAny(KeyValue.FLAG_GREYED))
                 return _theme.greyedLabelColor

@@ -1152,6 +1152,12 @@ class OptimizedVocabulary(private val context: Context) {
                 if (nonPairedContractions.containsKey(w)) continue
                 m.getOrPut(w[0].code * 256 + w[w.length - 1].code) { ArrayList() }.add(Pair(w, info.frequency))
             }
+            // Apostrophe words (I'm, don't, it's...) are swiped as their letters, so index them by those.
+            for ((key, display) in nonPairedContractions) {
+                if (key.length < 2 || !key.all { it in 'a'..'z' }) continue
+                val shown = if (display.startsWith("i'")) "I" + display.substring(1) else display
+                m.getOrPut(key[0].code * 256 + key[key.length - 1].code) { ArrayList() }.add(Pair(shown, 0.88f))
+            }
             for (list in m.values) list.sortByDescending { it.second }
             idx = m
             endsIndex = idx

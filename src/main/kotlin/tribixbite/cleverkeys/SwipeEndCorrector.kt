@@ -41,6 +41,10 @@ object SwipeEndCorrector {
     private const val BORDER_BAND_KEYS = 0.25f
     private const val HEAD_STRENGTH = 0.8
     private const val FAST_POINTS = 32
+    /** How strongly a word is penalised for letters the trail never passes near. */
+    private const val COVER_STRENGTH = 1.2
+    /** Penalty (log scale) when the swipe did not end inside the word's last key. */
+    private const val END_BOX_PENALTY = 0.7
     private const val FAST_LIMIT = 300
     private const val FAST_SHAPE = 1.0
     private const val FAST_FREQ = 0.8
@@ -76,6 +80,14 @@ object SwipeEndCorrector {
     /** Keep the last swipe's trail on screen until the next touch (for checking where you really swipe). */
     @Volatile @JvmField var fastMode: Boolean = true
     @Volatile @JvmField var keepTrail: Boolean = false
+    /** true: backspace after an autocorrect puts back what I typed. false: it just deletes, and my word is offered in the suggestion bar. */
+    @Volatile @JvmField var backspaceRevert: Boolean = true
+
+    fun setBackspaceRevert(context: Context, on: Boolean) {
+        backspaceRevert = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("backspace_revert", on).apply()
+    }
     @Volatile @JvmField var lastTrail: List<PointF>? = null
     @Volatile @JvmField var onTrail: (() -> Unit)? = null
 
@@ -111,6 +123,7 @@ object SwipeEndCorrector {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             enabled = prefs.getBoolean(KEY_ENABLED, true)
             keepTrail = prefs.getBoolean("keep_trail", false)
+            backspaceRevert = prefs.getBoolean("backspace_revert", true)
             fastMode = prefs.getBoolean("fast_mode", true)
             val json = prefs.getString(KEY_SAMPLES, null) ?: return
             val arr = JSONArray(json)
@@ -293,6 +306,71 @@ object SwipeEndCorrector {
     private fun cachedPoints(w: String, keys: Map<Char, PointF>): List<PointF>? =
         if (pointsCache.containsKey(w)) pointsCache[w] else letterPoints(w, keys).also { pointsCache[w] = it }
 
+    /**
+     * Letter coverage: for each letter of the word, how far (in tolerances, squared and capped) the
+     * trail comes to that letter at its closest; averaged over the letters. Zero means the trail
+     * passes right through every letter.
+     */
+    private fun coverage(pts: List<PointF>, trail: FloatArray, tau: Float): Double {
+        if (pts.isEmpty()) return 0.0
+        val t2 = tau * tau
+        val m = trail.size / 2
+        var from = 0 // letters must be met in order along the trail
+        var sum = 0.0
+        for (p in pts) {
+            var best = Float.MAX_VALUE
+            var bestJ = from
+            var j = from
+            while (j < m) {
+                val dx = trail[2 * j] - p.x
+                val dy = trail[2 * j + 1] - p.y
+                val d = dx * dx + dy * dy
+                if (d < best) { best = d; bestJ = j }
+                j++
+            }
+            sum += kotlin.math.min(best / t2, 9f).toDouble()
+            from = bestJ
+        }
+        return sum / pts.size
+    }
+
+    /** Log-penalty for a word whose ideal path length does not suit the trail's length. */
+    private fun lengthLog(idealLen: Float, trailLen: Float): Double {
+        if (idealLen <= 0f || trailLen <= 0f) return 0.0
+        val l = Math.log((idealLen / trailLen).toDouble())
+        // Too short a word for a long trail is common (loops, wobble); too long a word is not.
+        val w = if (l > 0) 2.0 else 0.6
+        return -w * l * l
+    }
+
+    /** The one or two keys nearest where the swipe ended (allowing for this user's end habit). */
+    private fun endLettersFor(end: PointF, keys: Map<Char, PointF>, keyW: Float): List<Char> {
+        val ranked = keys.entries
+            .filter { it.key in 'a'..'z' }
+            .map { (c, pos) ->
+                val prof = profiles[c]
+                Pair(c, hypot(end.x - (pos.x + (prof?.mx ?: 0f)), end.y - (pos.y + (prof?.my ?: 0f))))
+            }
+            .sortedBy { it.second }
+        if (ranked.isEmpty()) return emptyList()
+        val bestD = ranked[0].second
+        return ranked.filter { it.second <= keyW * 1.1f && it.second <= bestD + keyW * 0.6f }
+            .take(2).map { it.first }
+    }
+
+    /** 0 if the swipe ended inside the word's last key, a negative penalty if not. */
+    private fun endBoxLog(w: String, end: PointF, keys: Map<Char, PointF>, keyW: Float, keyH: Float): Double {
+        val letter = w.lastOrNull { it.lowercaseChar() in 'a'..'z' }?.lowercaseChar() ?: return 0.0
+        val c = keys[letter] ?: return 0.0
+        return if (abs(end.x - c.x) <= keyW * 0.5f && abs(end.y - c.y) <= keyH * 0.5f) 0.0 else -END_BOX_PENALTY
+    }
+
+    private fun keyHeight(keys: Map<Char, PointF>, keyW: Float): Float {
+        val q = keys['q']
+        val a = keys['a']
+        return if (q != null && a != null) max(20f, abs(a.y - q.y)) else keyW * 1.1f
+    }
+
     /** [count] points spaced evenly along the polyline, as x0,y0,x1,y1,... (null if it has no length). */
     private fun resample(pts: List<PointF>, count: Int): FloatArray? {
         if (pts.size < 2) return null
@@ -357,18 +435,9 @@ object SwipeEndCorrector {
         if (firsts.isEmpty()) return null
 
         val end = input.coordinates[n - 1]
-        val ranked = keys.entries
-            .filter { it.key in 'a'..'z' }
-            .map { (c, pos) ->
-                val prof = profiles[c]
-                Pair(c, hypot(end.x - (pos.x + (prof?.mx ?: 0f)), end.y - (pos.y + (prof?.my ?: 0f))))
-            }
-            .sortedBy { it.second }
-        if (ranked.isEmpty()) return null
-        val bestD = ranked[0].second
-        val endLetters = ranked.filter { it.second <= keyW * 1.1f && it.second <= bestD + keyW * 0.6f }
-            .take(2).map { it.first }
+        val endLetters = endLettersFor(end, keys, keyW)
         if (endLetters.isEmpty()) return null
+        val keyH = keyHeight(keys, keyW)
 
         ensureCache(keys)
         val names = ArrayList<String>()
@@ -396,7 +465,9 @@ object SwipeEndCorrector {
                     val dy = (end.y - (centre.y + prof.my)) / sigma
                     z = dx * dx + dy * dy
                 }
-                val lg = -FAST_SHAPE * r * r - STRENGTH * z + FAST_FREQ * Math.log(0.05 + freq.coerceIn(0f, 1f).toDouble())
+                val cover = coverage(pts, trail, tau)
+                val lg = -FAST_SHAPE * r * r - COVER_STRENGTH * cover - STRENGTH * z +
+                    lengthLog(pl, trailLen) + endBoxLog(w, end, keys, keyW, keyH) + FAST_FREQ * Math.log(0.05 + freq.coerceIn(0f, 1f).toDouble())
                 names.add(w); logs.add(lg); fits.add(r.toDouble())
             }
         }
@@ -520,6 +591,19 @@ object SwipeEndCorrector {
             }
         }
 
+        // The key(s) the swipe ended on decide the last letter, the same way: model words that
+        // end elsewhere are dropped (the dictionary supplies words for the right ending).
+        val endLetters = endLettersFor(end, keys, keyW)
+        val keyH = keyHeight(keys, keyW)
+        if (lookup != null && endLetters.isNotEmpty()) {
+            val keep = w0.indices.filter {
+                val l = w0[it].lastOrNull { c -> c.lowercaseChar() in 'a'..'z' }?.lowercaseChar()
+                l != null && l in endLetters
+            }
+            w0 = keep.map { w0[it] }
+            s0 = keep.map { s0[it] }
+        }
+
         val origTop = ((scores.maxOrNull() ?: 1000)).coerceAtLeast(1)
 
         // Pool of candidates: (word, base score, comes from the dictionary lookup).
@@ -535,27 +619,13 @@ object SwipeEndCorrector {
 
         // 2) Dictionary candidates for the key(s) nearest the end point.
         if (lookup != null && firsts.isNotEmpty()) {
-            val ranked = keys.entries
-                .filter { it.key in 'a'..'z' }
-                .map { (c, pos) ->
-                    val prof = profiles[c]
-                    val ex = pos.x + (prof?.mx ?: 0f)
-                    val ey = pos.y + (prof?.my ?: 0f)
-                    Pair(c, hypot(end.x - ex, end.y - ey))
-                }
-                .sortedBy { it.second }
-            if (ranked.isNotEmpty()) {
-                val bestD = ranked[0].second
-                val endLetters = ranked.filter { it.second <= keyW * 1.1f && it.second <= bestD + keyW * 0.6f }
-                    .take(2).map { it.first }
-                for (letter in endLetters) {
-                    for (f in firsts) {
-                        for ((word, freq) in lookup(f, letter, DICT_LIMIT)) {
-                            if (seen.add(word)) {
-                                poolWords.add(word)
-                                poolBase.add(origTop * DICT_FLOOR * (0.35 + 0.65 * freq.coerceIn(0f, 1f)))
-                                poolFromDict.add(true)
-                            }
+            for (letter in endLetters) {
+                for (f in firsts) {
+                    for ((word, freq) in lookup(f, letter, DICT_LIMIT)) {
+                        if (seen.add(word)) {
+                            poolWords.add(word)
+                            poolBase.add(origTop * DICT_FLOOR * (0.35 + 0.65 * freq.coerceIn(0f, 1f)))
+                            poolFromDict.add(true)
                         }
                     }
                 }
@@ -572,6 +642,7 @@ object SwipeEndCorrector {
         val adjusted = ArrayList<Pair<String, Double>>(poolWords.size)
         // Ideal paths are cached: they only change when the layout or your training changes.
         ensureCache(keys)
+        val trailRs = resample(input.coordinates, FAST_POINTS)
         val t0 = System.nanoTime()
         for (i in poolWords.indices) {
             // Model words are always scored; dictionary words (most common first) stop at the time budget.
@@ -606,6 +677,8 @@ object SwipeEndCorrector {
             if (pts != null) {
                 val r = mismatch(input.coordinates, pts) / tau
                 factor *= exp(-PATH_STRENGTH * r * r)
+                if (trailRs != null) factor *= exp(-COVER_STRENGTH * coverage(pts, trailRs, tau))
+                factor *= exp(lengthLog(polylineLength(pts), trailLen))
                 if (hlen > 0f) {
                     val vx = pts[1].x - pts[0].x
                     val vy = pts[1].y - pts[0].y
@@ -617,6 +690,7 @@ object SwipeEndCorrector {
                 }
             }
 
+            factor *= exp(endBoxLog(w, end, keys, keyW, keyH))
             adjusted.add(Pair(w, poolBase[i] * factor))
         }
         if (adjusted.isEmpty()) return PredictionResult(words, scores)

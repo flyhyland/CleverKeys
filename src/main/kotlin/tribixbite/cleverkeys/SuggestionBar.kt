@@ -309,6 +309,8 @@ class SuggestionBar : LinearLayout {
                 val isCenteredPrompt = isDictAddPrompt && currentSuggestions.size == 1
                 // #42: Check if this is an exact typed word (tap to add)
                 val isExactAddPrompt = suggestion.startsWith("exact_add:")
+                val isUndoOrig = suggestion.startsWith("undo_orig:")
+                val hasUndoOrig = currentSuggestions.any { it.startsWith("undo_orig:") }
 
                 // Transform special prefixes for display
                 val displayText = when {
@@ -326,6 +328,8 @@ class SuggestionBar : LinearLayout {
                     showDebugScores && i < currentScores.size && currentScores.isNotEmpty() -> {
                         "$suggestion\n${currentScores[i]}"
                     }
+                    // "What I typed" offered after an autocorrect (undo_orig:word\u0001corrected -> word)
+                    isUndoOrig -> suggestion.removePrefix("undo_orig:").substringBefore('\u0001')
                     // Normal display
                     else -> suggestion
                 }
@@ -349,8 +353,13 @@ class SuggestionBar : LinearLayout {
                         setTypeface(typeface, Typeface.BOLD_ITALIC)
                         setTextColor(theme?.subLabelColor?.takeIf { it != 0 } ?: Color.LTGRAY)
                     }
+                    // The word I originally typed: softly highlighted so it is easy to find
+                    else if (isUndoOrig) {
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(theme?.activatedColor?.takeIf { it != 0 } ?: Color.CYAN)
+                    }
                     // Highlight first suggestion with activated color
-                    else if (i == 0) {
+                    else if (i == 0 && !hasUndoOrig) {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(theme?.activatedColor?.takeIf { it != 0 } ?: Color.CYAN)
                     } else {

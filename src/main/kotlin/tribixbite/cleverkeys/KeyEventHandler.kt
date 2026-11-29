@@ -116,6 +116,8 @@ class KeyEventHandler(
                     recv.dispatchKeyToClipboardEdit(key.getKeyevent())
                 } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceUndoSwipe()) {
                     // #110: Backspace after swipe deletes entire swiped word
+                } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceRevertFix()) {
+                    // Backspace right after a corrected word puts back what was typed (any time until keyboard closes)
                 } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceUndoAutocorrect()) {
                     // #110: Backspace after autocorrect reverts to original word
                 } else {
@@ -542,6 +544,20 @@ class KeyEventHandler(
         return true
     }
 
+    private fun handleBackspaceRevertFix(): Boolean {
+        val config = Config.globalConfig() ?: return false
+        if (!config.backspace_undo_autocorrect || !SwipeEndCorrector.backspaceRevert) return false
+        val conn = recv.getCurrentInputConnection() ?: return false
+        val before = conn.getTextBeforeCursor(80, 0) ?: return false
+        val fix = AutocorrectHistory.takeRevertFor(before) ?: return false
+        conn.deleteSurroundingText(fix.first, 0)
+        conn.commitText(fix.second, 1)
+        recv.setLastSpaceAutoInserted(false)
+        recv.clearAutocorrectUndoState()
+        recv.handle_backspace()
+        return true
+    }
+
     /**
      * #110: If backspace_undo_autocorrect is enabled and an autocorrect just happened,
      * revert to the original word on immediate backspace (GBoard-style).
@@ -549,7 +565,7 @@ class KeyEventHandler(
      */
     private fun handleBackspaceUndoAutocorrect(): Boolean {
         val config = Config.globalConfig() ?: return false
-        if (!config.backspace_undo_autocorrect) return false
+        if (!config.backspace_undo_autocorrect || !SwipeEndCorrector.backspaceRevert) return false
 
         val originalWord = recv.getLastAutocorrectOriginalWord() ?: return false
         val correctedWord = recv.getLastAutoInsertedWord() ?: return false

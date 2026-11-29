@@ -91,6 +91,12 @@ class SwipeEndTrainingActivity : Activity() {
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setKeepTrail(this@SwipeEndTrainingActivity, on) }
         })
 
+        root.addView(Switch(this).apply {
+            text = "After an autocorrect, backspace puts back what I typed (off: it only deletes a character, and what I typed shows highlighted in the suggestion bar to tap)"
+            isChecked = SwipeEndCorrector.backspaceRevert
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setBackspaceRevert(this@SwipeEndTrainingActivity, on) }
+        })
+
         root.addView(Button(this).apply {
             text = "Delete all saved training data"
             setOnClickListener {
