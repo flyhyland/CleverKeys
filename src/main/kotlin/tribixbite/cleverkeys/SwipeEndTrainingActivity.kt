@@ -97,6 +97,18 @@ class SwipeEndTrainingActivity : Activity() {
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setBackspaceRevert(this@SwipeEndTrainingActivity, on) }
         })
 
+        root.addView(Switch(this).apply {
+            text = "After I type an opening ' or \" and paste, close the quote after the pasted text"
+            isChecked = SwipeEndCorrector.closeQuoteOnPaste
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setCloseQuoteOnPaste(this@SwipeEndTrainingActivity, on) }
+        })
+
+        root.addView(Switch(this).apply {
+            text = "Backspace straight after a paste removes the whole paste"
+            isChecked = SwipeEndCorrector.backspaceUndoPaste
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setBackspaceUndoPaste(this@SwipeEndTrainingActivity, on) }
+        })
+
         root.addView(Button(this).apply {
             text = "Delete all saved training data"
             setOnClickListener {

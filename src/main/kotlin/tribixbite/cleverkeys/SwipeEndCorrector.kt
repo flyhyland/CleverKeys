@@ -38,7 +38,7 @@ object SwipeEndCorrector {
     private const val PATH_STRENGTH = 1.0
     /** Path mismatch (as a fraction of a key width) at which the penalty starts to bite. */
     private const val PATH_TAU_KEYS = 0.4f
-    private const val BORDER_BAND_KEYS = 0.25f
+    private const val BORDER_BAND_KEYS = 0.10f
     private const val HEAD_STRENGTH = 0.8
     private const val FAST_POINTS = 32
     /** How strongly a word is penalised for letters the trail never passes near. */
@@ -83,6 +83,28 @@ object SwipeEndCorrector {
     /** true: backspace after an autocorrect puts back what I typed. false: it just deletes, and my word is offered in the suggestion bar. */
     @Volatile @JvmField var backspaceRevert: Boolean = true
 
+    /** The letter key under the finger when the current touch began (set by the keyboard view). */
+    @Volatile @JvmField var downLetter: Char? = null
+    /** Called (main thread) while a swipe is under way with "start" or "start -> current key"; null = hide it again. */
+    @JvmField var onStartKey: ((String?) -> Unit)? = null
+
+    /** Typing an opening ' or " and then pasting closes the quote after the pasted text. */
+    @Volatile @JvmField var closeQuoteOnPaste: Boolean = true
+    /** Backspace straight after a paste removes the whole paste. */
+    @Volatile @JvmField var backspaceUndoPaste: Boolean = true
+
+    fun setCloseQuoteOnPaste(context: Context, on: Boolean) {
+        closeQuoteOnPaste = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("close_quote_paste", on).apply()
+    }
+
+    fun setBackspaceUndoPaste(context: Context, on: Boolean) {
+        backspaceUndoPaste = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("backspace_undo_paste", on).apply()
+    }
+
     fun setBackspaceRevert(context: Context, on: Boolean) {
         backspaceRevert = on
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -124,6 +146,8 @@ object SwipeEndCorrector {
             enabled = prefs.getBoolean(KEY_ENABLED, true)
             keepTrail = prefs.getBoolean("keep_trail", false)
             backspaceRevert = prefs.getBoolean("backspace_revert", true)
+            closeQuoteOnPaste = prefs.getBoolean("close_quote_paste", true)
+            backspaceUndoPaste = prefs.getBoolean("backspace_undo_paste", true)
             fastMode = prefs.getBoolean("fast_mode", true)
             val json = prefs.getString(KEY_SAMPLES, null) ?: return
             val arr = JSONArray(json)
@@ -242,6 +266,13 @@ object SwipeEndCorrector {
     private fun firstLetters(input: SwipeInput, keys: Map<Char, PointF>, keyW: Float, hx: Float, hy: Float, hlen: Float): List<Char> {
         if (input.coordinates.isEmpty()) return emptyList()
         val p = input.coordinates[0]
+        // The key the view says was pressed is the start letter, full stop (you can see it lit up
+        // and in the suggestion bar). Only trusted when it sits where the swipe really began.
+        val dl = downLetter
+        if (dl != null) {
+            val kp = keys[dl]
+            if (kp != null && hypot(p.x - kp.x, p.y - kp.y) <= 1.3f * keyW) return listOf(dl)
+        }
         val ranked = keys.entries
             .filter { it.key.lowercaseChar() in 'a'..'z' }
             .map { Pair(it.key.lowercaseChar(), hypot(p.x - it.value.x, p.y - it.value.y)) }
@@ -345,17 +376,32 @@ object SwipeEndCorrector {
 
     /** The one or two keys nearest where the swipe ended (allowing for this user's end habit). */
     private fun endLettersFor(end: PointF, keys: Map<Char, PointF>, keyW: Float): List<Char> {
-        val ranked = keys.entries
-            .filter { it.key in 'a'..'z' }
-            .map { (c, pos) ->
-                val prof = profiles[c]
-                Pair(c, hypot(end.x - (pos.x + (prof?.mx ?: 0f)), end.y - (pos.y + (prof?.my ?: 0f))))
-            }
-            .sortedBy { it.second }
-        if (ranked.isEmpty()) return emptyList()
-        val bestD = ranked[0].second
-        return ranked.filter { it.second <= keyW * 1.1f && it.second <= bestD + keyW * 0.6f }
-            .take(2).map { it.first }
+        val letters = keys.entries.filter { it.key in 'a'..'z' }
+        if (letters.isEmpty()) return emptyList()
+        val keyH = keyHeight(keys, keyW)
+        // How far the finger is from a key's box (0 when inside it).
+        fun boxDist(pos: PointF): Float {
+            val dx = max(abs(end.x - pos.x) - keyW * 0.5f, 0f)
+            val dy = max(abs(end.y - pos.y) - keyH * 0.5f, 0f)
+            return hypot(dx, dy)
+        }
+        val out = LinkedHashSet<Char>()
+        // 1) The key the finger ended inside is the last letter.
+        letters.firstOrNull { boxDist(it.value) == 0f }?.let { out.add(it.key) }
+        // 2) A neighbour only when the finger ended right on the border with it.
+        letters.filter { it.key !in out && boxDist(it.value) <= 0.10f * keyW }
+            .sortedBy { boxDist(it.value) }.forEach { out.add(it.key) }
+        // 3) Letters this user habitually lands near when finishing on them (learned in training).
+        for ((c, pos) in letters) {
+            val prof = profiles[c] ?: continue
+            if (c in out) continue
+            if (hypot(end.x - (pos.x + prof.mx), end.y - (pos.y + prof.my)) <= 0.30f * keyW) out.add(c)
+        }
+        if (out.isNotEmpty()) return out.take(3)
+        // Ended in a gap or outside the keys: nearest two.
+        return letters
+            .map { Pair(it.key, hypot(end.x - it.value.x, end.y - it.value.y)) }
+            .sortedBy { it.second }.take(2).map { it.first }
     }
 
     /** 0 if the swipe ended inside the word's last key, a negative penalty if not. */
@@ -548,6 +594,23 @@ object SwipeEndCorrector {
      * Returns the inputs unchanged when disabled or there is nothing to do.
      */
     @Synchronized
+    /**
+     * Last line of defence for the first-letter rule: whatever happened earlier, no suggestion
+     * may start with a letter other than the key the swipe began on (unless nothing else is left).
+     */
+    fun enforceStart(input: SwipeInput, r: PredictionResult): PredictionResult {
+        val keys = keyPositions ?: return r
+        if (!enabled || input.coordinates.isEmpty() || r.words.isEmpty() || r.words.size != r.scores.size) return r
+        val qp = keys['q']
+        val wp = keys['w']
+        val keyW = if (qp != null && wp != null) max(20f, abs(wp.x - qp.x)) else 100f
+        val firsts = firstLetters(input, keys, keyW, 0f, 0f, 0f)
+        if (firsts.isEmpty()) return r
+        val idx = r.words.indices.filter { (r.words[it].firstOrNull()?.lowercaseChar() ?: ' ') in firsts }
+        if (idx.isEmpty() || idx.size == r.words.size) return r
+        return PredictionResult(idx.map { r.words[it] }, idx.map { r.scores[it] })
+    }
+
     fun rerank(
         input: SwipeInput,
         words: List<String>,
@@ -606,29 +669,40 @@ object SwipeEndCorrector {
 
         val origTop = ((scores.maxOrNull() ?: 1000)).coerceAtLeast(1)
 
+        // Dictionary candidates for the key(s) nearest the end point, with how common each word is.
+        val dictList = ArrayList<Pair<String, Float>>()
+        val freqOf = HashMap<String, Float>()
+        if (lookup != null && firsts.isNotEmpty()) {
+            for (letter in endLetters) {
+                for (f in firsts) {
+                    for ((word, freq) in lookup(f, letter, DICT_LIMIT)) {
+                        if (freqOf.putIfAbsent(word, freq) == null) dictList.add(Pair(word, freq))
+                    }
+                }
+            }
+        }
+
         // Pool of candidates: (word, base score, comes from the dictionary lookup).
+        // The neural model can be very over-confident about one word, so its scores are softened
+        // (square root), and a word the dictionary knows is never rated below what its commonness
+        // alone would give it. The trail evidence below then has a fair say.
         val poolWords = ArrayList<String>(w0.size + 64)
         val poolBase = ArrayList<Double>(w0.size + 64)
         val poolFromDict = ArrayList<Boolean>(w0.size + 64)
         val seen = HashSet<String>()
         for (i in w0.indices) {
             if (seen.add(w0[i].lowercase())) {
-                poolWords.add(w0[i]); poolBase.add(s0[i].toDouble()); poolFromDict.add(false)
+                val soft = origTop * Math.sqrt((s0[i].toDouble() / origTop).coerceIn(0.0, 1.0))
+                val fq = freqOf[w0[i].lowercase()]
+                val floor = if (fq != null) origTop * DICT_FLOOR * (0.35 + 0.65 * fq.coerceIn(0f, 1f)) else 0.0
+                poolWords.add(w0[i]); poolBase.add(max(soft, floor)); poolFromDict.add(false)
             }
         }
-
-        // 2) Dictionary candidates for the key(s) nearest the end point.
-        if (lookup != null && firsts.isNotEmpty()) {
-            for (letter in endLetters) {
-                for (f in firsts) {
-                    for ((word, freq) in lookup(f, letter, DICT_LIMIT)) {
-                        if (seen.add(word)) {
-                            poolWords.add(word)
-                            poolBase.add(origTop * DICT_FLOOR * (0.35 + 0.65 * freq.coerceIn(0f, 1f)))
-                            poolFromDict.add(true)
-                        }
-                    }
-                }
+        for ((word, freq) in dictList) {
+            if (seen.add(word)) {
+                poolWords.add(word)
+                poolBase.add(origTop * DICT_FLOOR * (0.35 + 0.65 * freq.coerceIn(0f, 1f)))
+                poolFromDict.add(true)
             }
         }
         if (poolWords.isEmpty()) return PredictionResult(words, scores)

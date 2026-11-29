@@ -1073,6 +1073,11 @@ class Keyboard2View @JvmOverloads constructor(
         when (action) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 _pointers.onTouchUp(event.getPointerId(event.actionIndex))
+                if (_startShown) {
+                    _startShown = false
+                    // The suggestions take over; if no swipe came of it, tidy the letter away.
+                    postDelayed({ SwipeEndCorrector.onStartKey?.invoke(null) }, 700)
+                }
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (SwipeEndCorrector.lastTrail != null) { SwipeEndCorrector.lastTrail = null; invalidate() }
@@ -1080,6 +1085,16 @@ class Keyboard2View @JvmOverloads constructor(
                 val tx = event.getX(p)
                 val ty = event.getY(p)
                 val key = getKeyAtPosition(tx, ty)
+                if (action == MotionEvent.ACTION_DOWN) {
+                    // Remember which letter key was pressed: it is the first letter of a swipe, no matter what.
+                    _startShown = false
+                    SwipeEndCorrector.downLetter = null
+                    val kv0 = key?.keys?.get(0)
+                    if (kv0 != null && kv0.getKind() == KeyValue.Kind.Char) {
+                        val c = kv0.getChar().lowercaseChar()
+                        if (c in 'a'..'z') { SwipeEndCorrector.downLetter = c; _downX = tx; _downY = ty }
+                    }
+                }
                 if (key != null)
                     _pointers.onTouchDown(tx, ty, event.getPointerId(p), key)
             }
@@ -1099,6 +1114,24 @@ class Keyboard2View @JvmOverloads constructor(
                 }
                 for (p in 0 until event.pointerCount)
                     _pointers.onTouchMove(event.getX(p), event.getY(p), event.getPointerId(p))
+                // Once the finger is clearly swiping, show the letter it started on in the suggestion bar.
+                val dl = SwipeEndCorrector.downLetter
+                if (dl != null && event.pointerCount == 1) {
+                    if (!_startShown && hypot(event.getX(0) - _downX, event.getY(0) - _downY) > 0.4f * _keyWidth) {
+                        _startShown = true
+                        _shownText = ""
+                    }
+                    if (_startShown) {
+                        // "start -> key under the finger now": the word will begin and end with these.
+                        val cur = getKeyAtPosition(event.getX(0), event.getY(0))?.keys?.get(0)
+                        val cc = if (cur != null && cur.getKind() == KeyValue.Kind.Char) cur.getChar().lowercaseChar() else null
+                        val text = if (cc != null && cc in 'a'..'z' && cc != dl) "$dl \u2192 $cc" else "$dl"
+                        if (text != _shownText) {
+                            _shownText = text
+                            SwipeEndCorrector.onStartKey?.invoke(text)
+                        }
+                    }
+                }
             }
             MotionEvent.ACTION_CANCEL -> {
                 _pointers.onTouchCancel()
@@ -1107,6 +1140,38 @@ class Keyboard2View @JvmOverloads constructor(
         }
         return true
     }
+
+    /**
+     * Centre of every letter key, worked out with exactly the same geometry as touch handling
+     * (getRowAtPosition / getKeyAtPosition), so swipe code and the visible keys always agree.
+     */
+    fun letterCenters(): Map<Char, PointF>? {
+        val keyboard = _keyboard ?: return null
+        val tc = _tc ?: return null
+        if (_keyWidth <= 0f) return null
+        val marginLeft = maxOf(_config.margin_left, _insets_left.toFloat())
+        var y = _config.marginTop.toFloat()
+        val out = HashMap<Char, PointF>()
+        for (row in keyboard.rows) {
+            val top = y + row.shift * tc.row_height
+            val cy = top + row.height * tc.row_height / 2f
+            var x = marginLeft
+            for (key in row.keys) {
+                val left = x + key.shift * _keyWidth
+                val cx = left + key.width * _keyWidth / 2f
+                val kv = key.keys[0]
+                if (kv != null && kv.getKind() == KeyValue.Kind.Char) out[kv.getChar()] = PointF(cx, cy)
+                x = left + key.width * _keyWidth
+            }
+            y = top + row.height * tc.row_height
+        }
+        return out
+    }
+
+    private var _startShown = false
+    private var _shownText = ""
+    private var _downX = 0f
+    private var _downY = 0f
 
     private fun getRowAtPosition(ty: Float): KeyboardData.Row? {
         val keyboard = _keyboard ?: return null
@@ -1429,12 +1494,12 @@ class Keyboard2View @JvmOverloads constructor(
         val dens = resources.displayMetrics.density
 
         // Green arrowhead where the swipe started, red where it ended.
-        drawArrowHead(canvas, pts[0].x, pts[0].y, pts, 0, 16f * dens, _arrowStartPaint)
+        drawArrowHead(canvas, pts[0].x, pts[0].y, pts, 0, 16f * dens, _arrowStartPaint, true)
         drawArrowHead(canvas, pts[pts.size - 1].x, pts[pts.size - 1].y, pts, pts.size - 2, 16f * dens, _arrowEndPaint)
     }
 
     /** Chevron at (x, y) pointing along the trail, direction taken from a short stretch around index [i]. */
-    private fun drawArrowHead(canvas: Canvas, x: Float, y: Float, pts: List<PointF>, i: Int, size: Float, paint: Paint) {
+    private fun drawArrowHead(canvas: Canvas, x: Float, y: Float, pts: List<PointF>, i: Int, size: Float, paint: Paint, pointBack: Boolean = false) {
         var j = i + 1
         var from = i.coerceAtLeast(0)
         // Look ahead to a point a little way along, so tiny jitters don't spin the arrow.
@@ -1451,8 +1516,9 @@ class Keyboard2View @JvmOverloads constructor(
         val c = kotlin.math.cos(ang)
         val sn = kotlin.math.sin(ang)
         // Rotate the reversed direction by +/- ang to get the two chevron arms.
-        val bx = -dx
-        val by = -dy
+        // The end marker points the way the finger went; the start marker points back at the key it started on.
+        val bx = if (pointBack) dx else -dx
+        val by = if (pointBack) dy else -dy
         canvas.drawLine(x, y, x + (bx * c - by * sn) * size, y + (bx * sn + by * c) * size, paint)
         canvas.drawLine(x, y, x + (bx * c + by * sn) * size, y + (-bx * sn + by * c) * size, paint)
     }
@@ -1652,6 +1718,8 @@ class Keyboard2View @JvmOverloads constructor(
         }
         // Samsung look: shift / backspace / enter icons are bright, not dimmed like secondary labels.
         if (!sublabel && samsungKeyColor(k, false) != 0) return _theme.labelColor
+        // Page / layout switch keys (!#1, 1/2, 2/2, ABC, arrows) are bright too.
+        if (!sublabel && k.getKind() == KeyValue.Kind.Event) return _theme.labelColor
         if (k.hasFlagsAny(KeyValue.FLAG_SECONDARY or KeyValue.FLAG_GREYED)) {
             if (k.hasFlagsAny(KeyValue.FLAG_GREYED))
                 return _theme.greyedLabelColor

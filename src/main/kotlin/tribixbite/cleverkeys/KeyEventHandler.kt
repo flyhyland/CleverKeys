@@ -116,6 +116,8 @@ class KeyEventHandler(
                     recv.dispatchKeyToClipboardEdit(key.getKeyevent())
                 } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceUndoSwipe()) {
                     // #110: Backspace after swipe deletes entire swiped word
+                } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceUndoPaste()) {
+                    // Backspace right after a paste removes the whole paste
                 } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceRevertFix()) {
                     // Backspace right after a corrected word puts back what was typed (any time until keyboard closes)
                 } else if (key.getKeyevent() == KeyEvent.KEYCODE_DEL && handleBackspaceUndoAutocorrect()) {
@@ -153,8 +155,64 @@ class KeyEventHandler(
             recv.exitClipboardSearchMode()
         }
         // Paste from clipboard pane always targets the app's InputConnection, even
-        // during edit mode. Use sendTextDirect() to bypass edit/search/emoji routing.
-        sendTextDirect(content)
+        // during edit mode. Bypasses edit/search/emoji routing.
+        val conn = recv.getCurrentInputConnection() ?: return
+        pasteText(conn, content)
+    }
+
+    /** One-tap paste of whatever is on the clipboard (the toolbar paste button). */
+    fun quickPaste() {
+        val conn = recv.getCurrentInputConnection() ?: return
+        val ctx = recv.getContext() ?: return
+        try {
+            val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val clip = clipboard.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val text = clip.getItemAt(0).coerceToText(ctx).toString()
+            if (text.isNotEmpty()) pasteText(conn, text)
+        } catch (e: Exception) {
+            Log.e(TAG, "Quick paste failed", e)
+        }
+    }
+
+    // What the last paste put in the text box, so backspace can take it back out in one go.
+    private var lastPasteInserted: String? = null
+
+    /** Pastes [text]; after an opening quote that was typed just before, also closes the quote. */
+    private fun pasteText(conn: InputConnection, text: String) {
+        var out = text
+        if (SwipeEndCorrector.closeQuoteOnPaste) {
+            val before = conn.getTextBeforeCursor(2, 0)?.toString() ?: ""
+            if (before.isNotEmpty()) {
+                val q = before.last()
+                val closing = when (q) {
+                    '\'' -> '\''
+                    '"' -> '"'
+                    '\u2018' -> '\u2019'
+                    '\u201C' -> '\u201D'
+                    else -> null
+                }
+                // Only an opening quote: at the start, or after a space / opening bracket (not a mid-word apostrophe).
+                val opening = before.length == 1 || before[0].isWhitespace() || before[0] in "([{"
+                if (closing != null && opening && !text.endsWith(closing)) out = text + closing
+            }
+        }
+        conn.beginBatchEdit()
+        conn.commitText(out, 1)
+        conn.endBatchEdit()
+        lastPasteInserted = out
+    }
+
+    /** Backspace straight after a paste removes the whole pasted text (when that mode is on). */
+    private fun handleBackspaceUndoPaste(): Boolean {
+        if (!SwipeEndCorrector.backspaceUndoPaste) return false
+        val pasted = lastPasteInserted ?: return false
+        val conn = recv.getCurrentInputConnection() ?: return false
+        val before = conn.getTextBeforeCursor(pasted.length, 0)?.toString()
+        lastPasteInserted = null
+        if (before != pasted) return false
+        conn.deleteSurroundingText(pasted.length, 0)
+        return true
     }
 
     /**
@@ -610,7 +668,7 @@ class KeyEventHandler(
         if (TerminalUtils.isTerminalApp(recv.getCurrentEditorInfo())) {
             pasteFromSystemClipboard()
         } else {
-            sendContextMenuAction(android.R.id.paste)
+            quickPaste()
         }
     }
 

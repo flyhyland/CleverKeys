@@ -111,15 +111,15 @@ class KeyboardReceiver(
             }
             var i = 0
             while (i < items.size) {
-                pages.add(items.subList(i, minOf(i + 30, items.size)))
-                i += 30
+                pages.add(items.subList(i, minOf(i + 37, items.size)))
+                i += 37
             }
         }
         emojiPages = pages
         return pages
     }
 
-    /** Shows the current emoji page on the keyboard's own keys. Returns false if it couldn't. */
+    /** Shows the current emoji page on the keyboard's own keys, laid out like the symbols pages. */
     private fun showEmojiKeys(): Boolean {
         val pages = buildEmojiPages()
         if (pages.isEmpty()) return false
@@ -127,20 +127,24 @@ class KeyboardReceiver(
         val items = pages[emojiPage]
         val sb = StringBuilder()
         sb.append("<keyboard bottom_row=\"false\" locale_extra_keys=\"false\" embedded_number_row=\"false\">")
-        for (r in 0 until 3) {
-            sb.append("<row>")
-            for (c in 0 until 10) {
-                val idx = r * 10 + c
+        var idx = 0
+        // Rows of 10, 10, 10, then 7 between the page key and backspace (37 per page).
+        for (r in 0 until 4) {
+            val count = if (r == 3) 7 else 10
+            sb.append(if (r == 0) "<row height=\"0.88\">" else "<row>")
+            if (r == 3) sb.append("<key width=\"1.5\" key0=\"${emojiPage + 1}/${pages.size}:switch_forward\"/>")
+            for (c in 0 until count) {
                 if (idx < items.size) sb.append("<key key0=\"").append(items[idx]).append("\"/>")
+                idx++
             }
+            if (r == 3) sb.append("<key width=\"1.5\" key0=\"backspace\"/>")
             sb.append("</row>")
         }
         sb.append("<row>")
-        sb.append("<key width=\"2\" key0=\"switch_text\"/>")
-        sb.append("<key width=\"1.5\" key0=\"switch_backward\"/>")
-        sb.append("<key width=\"3\" key0=\"space\"/>")
-        sb.append("<key width=\"1.5\" key0=\"switch_forward\"/>")
-        sb.append("<key width=\"2\" key0=\"backspace\"/>")
+        sb.append("<key width=\"1.5\" key0=\"ABC:switch_text\"/>")
+        sb.append("<key width=\"1.5\" key0=\"&lt;:switch_backward\"/>")
+        sb.append("<key width=\"5\" key0=\"space\"/>")
+        sb.append("<key width=\"2\" key0=\"enter\"/>")
         sb.append("</row></keyboard>")
         val kb = KeyboardData.load_string(sb.toString()) ?: return false
         emojiKeysActive = true

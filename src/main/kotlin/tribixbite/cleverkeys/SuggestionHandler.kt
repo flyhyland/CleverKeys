@@ -174,6 +174,11 @@ class SuggestionHandler(
     @Volatile
     private var specialPromptActive = false
 
+    // After an autocorrect in "just delete" mode: what was typed vs what it became, so the typed word
+    // stays on offer in the suggestion bar while the cursor is still right after the corrected word.
+    private var undoOriginal: String? = null
+    private var undoCorrected: String? = null
+
     // Password mode tracking
     private var isPasswordMode = false
 
@@ -391,6 +396,9 @@ class SuggestionHandler(
             handleAddToDictionary(wordToAdd)
             return
         }
+
+        // The start-letter hint shown while swiping is not a suggestion.
+        if (word.startsWith("start_key:")) return
 
         // Tap on the highlighted "what I typed" word after an autocorrect: put it back.
         if (word.startsWith("undo_orig:")) {
@@ -878,6 +886,8 @@ class SuggestionHandler(
         contextTracker.clearLastAutoInsertedWord()
         contextTracker.setLastCommitSource(PredictionSource.CANDIDATE_SELECTION)
         AutocorrectHistory.clear()
+        undoOriginal = null
+        undoCorrected = null
         specialPromptActive = false
         suggestionBar?.clearSuggestions()
     }
@@ -1001,6 +1011,8 @@ class SuggestionHandler(
                     contextTracker.clearLastAutoInsertedWord()
                     contextTracker.clearAutocorrectTracking()
                     contextTracker.setLastCommitSource(PredictionSource.USER_TYPED_TAP)
+                    undoOriginal = null
+                    undoCorrected = null
                     // v1.2.6: Clear special prompt flag - user is typing a new word
                     specialPromptActive = false
                 }
@@ -1049,12 +1061,14 @@ class SuggestionHandler(
                     // text reveals the real token — skip autocorrect when the
                     // cursor just left a URL/email/path-like token, otherwise
                     // domains and pasted-then-edited URLs get corrupted.
-                    val inNonProseToken = AutocorrectContextGuard.isNonProseContext(
-                        ic?.getTextBeforeCursor(72, 0)
-                    )
-
                     // Also correct the last word of a sentence: when . , ! ? ; : follows it.
                     val endsWithPunctuation = text.length == 1 && text[0] in ".,!?;:"
+                    // The just-typed punctuation must not itself look like part of a URL ("interes." is not one).
+                    val textForGuard = ic?.getTextBeforeCursor(72, 0)?.let {
+                        if (endsWithPunctuation && it.isNotEmpty()) it.subSequence(0, it.length - 1) else it
+                    }
+                    val inNonProseToken = AutocorrectContextGuard.isNonProseContext(textForGuard)
+
                     if (config.autocorrect_enabled && predictionCoordinator.getWordPredictor() != null &&
                         (text == " " || endsWithPunctuation) && !inTermuxApp && !inNonProseToken) {
                         var correctedWord = predictionCoordinator.getWordPredictor()?.autoCorrect(completedWord)
@@ -1108,7 +1122,11 @@ class SuggestionHandler(
                                         listOf(completedWord, correctedWord), // Original word first for undo
                                         listOf(0, 0)
                                     )
+                                    undoOriginal = null
+                                    undoCorrected = null
                                 } else {
+                                    undoOriginal = completedWord
+                                    undoCorrected = correctedWord
                                     suggestionBar?.setSuggestionsWithScores(
                                         listOf(correctedWord, "undo_orig:$completedWord\u0001$correctedWord"),
                                         listOf(0, 0)
@@ -1333,8 +1351,20 @@ class SuggestionHandler(
 
                         suggestionBar?.let { bar ->
                             bar.setShowDebugScores(config.swipe_show_debug_scores)
-                            // v1.2.0: Use merged scores that include contraction scores
-                            bar.setSuggestionsWithScores(finalWords, finalScores)
+                            val uo = undoOriginal
+                            val uc = undoCorrected
+                            if (uo != null && uc != null && partial.equals(uc, ignoreCase = true)) {
+                                // Cursor is right after the corrected word again: keep the typed word on offer.
+                                val w = finalWords.toMutableList()
+                                val s = finalScores.toMutableList()
+                                val at = minOf(1, w.size)
+                                w.add(at, "undo_orig:$uo\u0001$uc")
+                                s.add(at, 0)
+                                bar.setSuggestionsWithScores(w, s)
+                            } else {
+                                // v1.2.0: Use merged scores that include contraction scores
+                                bar.setSuggestionsWithScores(finalWords, finalScores)
+                            }
                         }
                     }
                 }

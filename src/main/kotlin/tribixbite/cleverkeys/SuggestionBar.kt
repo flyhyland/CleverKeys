@@ -120,10 +120,11 @@ class SuggestionBar : LinearLayout {
     private fun addToolbar() {
         val ctx = context
         val total = ctx.resources.displayMetrics.widthPixels - 2 * dpToPx(ctx, 8)
-        val cell = max(dpToPx(ctx, 40), total / 4)
+        val cell = max(dpToPx(ctx, 40), total / 5)
         val iconColor = theme?.labelColor?.takeIf { it != 0 } ?: Color.WHITE
-        val items = listOf(
+        val items = listOf<Pair<Int, KeyValue.Event?>>(
             Pair(0, KeyValue.Event.SWITCH_EMOJI),
+            Pair(4, null), // one-tap paste
             Pair(1, KeyValue.Event.SWITCH_CLIPBOARD),
             Pair(2, KeyValue.Event.CHANGE_METHOD_PICKER),
             Pair(3, KeyValue.Event.CONFIG)
@@ -132,7 +133,9 @@ class SuggestionBar : LinearLayout {
             val v = ToolbarIconView(ctx, kind, iconColor)
             v.layoutParams = LayoutParams(cell, ViewGroup.LayoutParams.MATCH_PARENT)
             v.isClickable = true
-            v.setOnClickListener { ToolbarHooks.eventHandler?.invoke(event) }
+            v.setOnClickListener {
+                if (event == null) ToolbarHooks.pasteHandler?.invoke() else ToolbarHooks.eventHandler?.invoke(event)
+            }
             addView(v)
         }
     }
@@ -310,6 +313,7 @@ class SuggestionBar : LinearLayout {
                 // #42: Check if this is an exact typed word (tap to add)
                 val isExactAddPrompt = suggestion.startsWith("exact_add:")
                 val isUndoOrig = suggestion.startsWith("undo_orig:")
+                val isStartKey = suggestion.startsWith("start_key:")
                 val hasUndoOrig = currentSuggestions.any { it.startsWith("undo_orig:") }
 
                 // Transform special prefixes for display
@@ -330,6 +334,8 @@ class SuggestionBar : LinearLayout {
                     }
                     // "What I typed" offered after an autocorrect (undo_orig:word\u0001corrected -> word)
                     isUndoOrig -> suggestion.removePrefix("undo_orig:").substringBefore('\u0001')
+                    // Start letter shown while swiping
+                    isStartKey -> suggestion.removePrefix("start_key:")
                     // Normal display
                     else -> suggestion
                 }
@@ -354,6 +360,11 @@ class SuggestionBar : LinearLayout {
                         setTextColor(theme?.subLabelColor?.takeIf { it != 0 } ?: Color.LTGRAY)
                     }
                     // The word I originally typed: softly highlighted so it is easy to find
+                    else if (isStartKey) {
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize * 1.25f)
+                        setTextColor(theme?.activatedColor?.takeIf { it != 0 } ?: Color.CYAN)
+                    }
                     else if (isUndoOrig) {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(theme?.activatedColor?.takeIf { it != 0 } ?: Color.CYAN)
@@ -1019,9 +1030,10 @@ class SuggestionBar : LinearLayout {
 /** Lets the suggestion bar's toolbar icons trigger keyboard events (set by the service). */
 object ToolbarHooks {
     @JvmField var eventHandler: ((KeyValue.Event) -> Unit)? = null
+    @JvmField var pasteHandler: (() -> Unit)? = null
 }
 
-/** One round toolbar button drawn with simple shapes: 0 emoji, 1 clipboard, 2 keyboard, 3 settings. */
+/** One round toolbar button drawn with simple shapes: 0 emoji, 1 clipboard, 2 keyboard, 3 settings, 4 paste. */
 class ToolbarIconView(context: Context, private val kind: Int, iconColor: Int) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -1055,6 +1067,13 @@ class ToolbarIconView(context: Context, private val kind: Int, iconColor: Int) :
             1 -> { // clipboard
                 canvas.drawRoundRect(RectF(cx - u * 0.7f, cy - u * 0.8f, cx + u * 0.7f, cy + u * 0.95f), u * 0.2f, u * 0.2f, line)
                 canvas.drawRoundRect(RectF(cx - u * 0.3f, cy - u * 1.0f, cx + u * 0.3f, cy - u * 0.6f), u * 0.12f, u * 0.12f, line)
+            }
+            4 -> { // paste: clipboard with a down arrow
+                canvas.drawRoundRect(RectF(cx - u * 0.7f, cy - u * 0.8f, cx + u * 0.7f, cy + u * 0.95f), u * 0.2f, u * 0.2f, line)
+                canvas.drawRoundRect(RectF(cx - u * 0.3f, cy - u * 1.0f, cx + u * 0.3f, cy - u * 0.6f), u * 0.12f, u * 0.12f, line)
+                canvas.drawLine(cx, cy - u * 0.3f, cx, cy + u * 0.55f, line)
+                canvas.drawLine(cx - u * 0.3f, cy + u * 0.25f, cx, cy + u * 0.55f, line)
+                canvas.drawLine(cx + u * 0.3f, cy + u * 0.25f, cx, cy + u * 0.55f, line)
             }
             2 -> { // keyboard
                 canvas.drawRoundRect(RectF(cx - u * 1.1f, cy - u * 0.7f, cx + u * 1.1f, cy + u * 0.7f), u * 0.2f, u * 0.2f, line)

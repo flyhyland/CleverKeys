@@ -607,6 +607,17 @@ class CleverKeysService : InputMethodService(),
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        // While a swipe is under way, show the letter it started on in the suggestion bar.
+        SwipeEndCorrector.onStartKey = { letter ->
+            val bar = _suggestionBar
+            if (bar != null) {
+                if (letter != null) {
+                    bar.setSuggestions(listOf("start_key:$letter"))
+                } else if (bar.getCurrentSuggestions().all { it.startsWith("start_key:") }) {
+                    bar.clearSuggestions()
+                }
+            }
+        }
         // NOTE: Config refresh is handled by SharedPreferences listener (onSharedPreferenceChanged)
         // We only do initial config load here if config is completely null (shouldn't happen normally)
         if (_config == null) {
@@ -663,6 +674,7 @@ class CleverKeysService : InputMethodService(),
         // which is called in onFinishInputView. No visibility manipulation needed here.
 
         ToolbarHooks.eventHandler = { e -> triggerKeyboardEvent(e) }
+        ToolbarHooks.pasteHandler = { _keyeventhandler.quickPaste() }
         refresh_action_label(info)
 
         // Set special layout if needed (v1.32.363: use LayoutManager)

@@ -331,6 +331,14 @@ class NeuralLayoutHelper(
             return null
         }
 
+        // Best source: the view itself, which uses the same geometry as touch handling.
+        try {
+            val exact = _keyboardView!!.letterCenters()
+            if (exact != null && exact.size >= 20) return exact
+        } catch (e: Exception) {
+            Log.w(TAG, "Exact key centres unavailable, using estimate", e)
+        }
+
         return try {
             // Use reflection to access keyboard data from view
             val keyboardField = _keyboardView!!.javaClass.getDeclaredField("_keyboard")

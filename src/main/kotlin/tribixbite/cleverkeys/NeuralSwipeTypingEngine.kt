@@ -121,7 +121,7 @@ class NeuralSwipeTypingEngine(
             SwipeEndCorrector.showTrail(input)
             // Fast path: shape matching against common words; skips the neural network when sure.
             val fast = SwipeEndCorrector.fastPredict(input) { f, l, n -> neuralPredictor.wordsWithEnds(f, l, n) }
-            if (fast != null) return fast
+            if (fast != null) return SwipeEndCorrector.enforceStart(input, fast)
             val result = neuralPredictor.predict(input)
 
             if (result != null) {
@@ -132,7 +132,10 @@ class NeuralSwipeTypingEngine(
                     Log.d(TAG, "Neural prediction successful: ${words.size} candidates")
                 }
                 // Re-rank candidates by this user's learned end-of-swipe habits.
-                SwipeEndCorrector.rerank(input, words, scores) { f, l, n -> neuralPredictor.wordsWithEnds(f, l, n) }
+                SwipeEndCorrector.enforceStart(
+                    input,
+                    SwipeEndCorrector.rerank(input, words, scores) { f, l, n -> neuralPredictor.wordsWithEnds(f, l, n) }
+                )
             } else {
                 throw RuntimeException("Neural prediction returned null result")
             }
