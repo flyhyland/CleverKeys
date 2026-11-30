@@ -109,6 +109,49 @@ class SwipeEndTrainingActivity : Activity() {
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setBackspaceUndoPaste(this@SwipeEndTrainingActivity, on) }
         })
 
+        root.addView(Switch(this).apply {
+            text = "Show swipe debug on the keyboard (for finding why a word was picked)"
+            isChecked = SwipeEndCorrector.showDebug
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setShowDebug(this@SwipeEndTrainingActivity, on) }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Export training data (share / save)"
+            setOnClickListener {
+                if (SwipeEndCorrector.count() == 0) {
+                    Toast.makeText(this@SwipeEndTrainingActivity, "No training data saved yet", Toast.LENGTH_SHORT).show()
+                } else {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Swipe training data")
+                        putExtra(android.content.Intent.EXTRA_TEXT, SwipeEndCorrector.exportJson())
+                    }
+                    startActivity(android.content.Intent.createChooser(send, "Export swipe training data"))
+                }
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Copy training data to clipboard"
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("swipe training", SwipeEndCorrector.exportJson()))
+                Toast.makeText(this@SwipeEndTrainingActivity, "Copied (${SwipeEndCorrector.count()} swipes)", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Import training data from clipboard (adds to what's saved)"
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@SwipeEndTrainingActivity)?.toString() ?: ""
+                val n = SwipeEndCorrector.importJson(this@SwipeEndTrainingActivity, t)
+                updateStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity,
+                    if (n < 0) "Clipboard doesn't hold exported training data" else "Added $n swipes", Toast.LENGTH_SHORT).show()
+            }
+        })
+
         root.addView(Button(this).apply {
             text = "Delete all saved training data"
             setOnClickListener {

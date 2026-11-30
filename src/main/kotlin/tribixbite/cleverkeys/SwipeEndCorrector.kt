@@ -83,6 +83,22 @@ object SwipeEndCorrector {
     /** true: backspace after an autocorrect puts back what I typed. false: it just deletes, and my word is offered in the suggestion bar. */
     @Volatile @JvmField var backspaceRevert: Boolean = true
 
+    /** Debug overlay: prints on the keyboard what the swipe logic decided (setting on the Swipe Training screen). */
+    const val BUILD_TAG = "dbg1"
+    @Volatile @JvmField var showDebug: Boolean = false
+    @Volatile @JvmField var debugText: String = ""
+    private val dbgBuf = StringBuilder()
+    private fun dbgReset() { if (showDebug) dbgBuf.setLength(0) }
+    private fun dbg(line: String) { if (showDebug) { dbgBuf.append(line).append('\n') } }
+    private fun dbgPublish() { if (showDebug) { debugText = dbgBuf.toString(); onTrail?.invoke() } }
+
+    fun setShowDebug(context: Context, on: Boolean) {
+        showDebug = on
+        if (!on) { debugText = ""; onTrail?.invoke() }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean("swipe_debug", on).apply()
+    }
+
     /** The letter key under the finger when the current touch began (set by the keyboard view). */
     @Volatile @JvmField var downLetter: Char? = null
     /** Called (main thread) while a swipe is under way with "start" or "start -> current key"; null = hide it again. */
@@ -148,6 +164,7 @@ object SwipeEndCorrector {
             backspaceRevert = prefs.getBoolean("backspace_revert", true)
             closeQuoteOnPaste = prefs.getBoolean("close_quote_paste", true)
             backspaceUndoPaste = prefs.getBoolean("backspace_undo_paste", true)
+            showDebug = prefs.getBoolean("swipe_debug", false)
             fastMode = prefs.getBoolean("fast_mode", true)
             val json = prefs.getString(KEY_SAMPLES, null) ?: return
             val arr = JSONArray(json)
@@ -212,6 +229,40 @@ object SwipeEndCorrector {
         rebuild()
         save(context)
         return true
+    }
+
+    /** All training swipes as JSON text (for backup / moving to another phone). */
+    @Synchronized
+    fun exportJson(): String {
+        val root = org.json.JSONObject()
+        root.put("format", "cleverkeys-swipe-training")
+        root.put("version", 1)
+        val arr = JSONArray()
+        for (s in samples) arr.put(JSONArray().put(s.letter.toString()).put(s.ox.toDouble()).put(s.oy.toDouble()))
+        root.put("samples", arr)
+        return root.toString()
+    }
+
+    /** Adds the swipes from exported JSON to the saved ones. Returns how many were added, or -1 if the text isn't valid. */
+    @Synchronized
+    fun importJson(context: Context, text: String): Int {
+        return try {
+            val arr = org.json.JSONObject(text.trim()).getJSONArray("samples")
+            var added = 0
+            for (i in 0 until arr.length()) {
+                val a = arr.getJSONArray(i)
+                val c = a.getString(0).firstOrNull() ?: continue
+                if (c !in 'a'..'z') continue
+                samples.add(Sample(c, a.getDouble(1).toFloat(), a.getDouble(2).toFloat()))
+                added++
+            }
+            while (samples.size > MAX_SAMPLES) samples.removeAt(0)
+            rebuild()
+            save(context)
+            added
+        } catch (e: Exception) {
+            -1
+        }
     }
 
     private fun save(context: Context) {
@@ -386,22 +437,29 @@ object SwipeEndCorrector {
             return hypot(dx, dy)
         }
         val out = LinkedHashSet<Char>()
+        val why = StringBuilder()
         // 1) The key the finger ended inside is the last letter.
-        letters.firstOrNull { boxDist(it.value) == 0f }?.let { out.add(it.key) }
+        letters.firstOrNull { boxDist(it.value) == 0f }?.let { out.add(it.key); why.append("${it.key}=in ") }
         // 2) A neighbour only when the finger ended right on the border with it.
         letters.filter { it.key !in out && boxDist(it.value) <= 0.10f * keyW }
-            .sortedBy { boxDist(it.value) }.forEach { out.add(it.key) }
+            .sortedBy { boxDist(it.value) }.forEach { out.add(it.key); why.append("${it.key}=edge(${boxDist(it.value).toInt()}px) ") }
         // 3) Letters this user habitually lands near when finishing on them (learned in training).
         for ((c, pos) in letters) {
             val prof = profiles[c] ?: continue
             if (c in out) continue
-            if (hypot(end.x - (pos.x + prof.mx), end.y - (pos.y + prof.my)) <= 0.30f * keyW) out.add(c)
+            if (hypot(end.x - (pos.x + prof.mx), end.y - (pos.y + prof.my)) <= 0.30f * keyW) { out.add(c); why.append("$c=habit ") }
         }
-        if (out.isNotEmpty()) return out.take(3)
+        if (out.isNotEmpty()) {
+            val r = out.take(3)
+            dbg("end(${end.x.toInt()},${end.y.toInt()}) -> ${r.joinToString("")}  [$why]")
+            return r
+        }
         // Ended in a gap or outside the keys: nearest two.
-        return letters
+        val near = letters
             .map { Pair(it.key, hypot(end.x - it.value.x, end.y - it.value.y)) }
             .sortedBy { it.second }.take(2).map { it.first }
+        dbg("end(${end.x.toInt()},${end.y.toInt()}) -> ${near.joinToString("")}  [gap: nearest two]")
+        return near
     }
 
     /** 0 if the swipe ended inside the word's last key, a negative penalty if not. */
@@ -454,7 +512,9 @@ object SwipeEndCorrector {
     ): PredictionResult? {
         val keys = keyPositions
         val n = input.coordinates.size
-        if (!enabled || !fastMode || keys == null || n < 4) return null
+        dbgReset()
+        dbg("build $BUILD_TAG  keys=${keys?.size ?: 0} pts=$n enabled=$enabled fast=$fastMode prof=${profiles.size} sigma=${sigma.toInt()}")
+        if (!enabled || !fastMode || keys == null || n < 4) { dbg("fast: off/too few points"); dbgPublish(); return null }
         val qp = keys['q']
         val wp = keys['w']
         val keyW = if (qp != null && wp != null) max(20f, abs(wp.x - qp.x)) else 100f
@@ -465,7 +525,7 @@ object SwipeEndCorrector {
         for (k in 0 until n - 1) {
             trailLen += hypot(input.coordinates[k + 1].x - input.coordinates[k].x, input.coordinates[k + 1].y - input.coordinates[k].y)
         }
-        if (trailLen < 1.2f * keyW) return null // too short to judge: let the full method handle it
+        if (trailLen < 1.2f * keyW) { dbg("fast: trail too short"); dbgPublish(); return null } // too short to judge: let the full method handle it
 
         var hx = 0f
         var hy = 0f
@@ -478,11 +538,12 @@ object SwipeEndCorrector {
             if (d >= 0.5f * keyW) { hx = dx; hy = dy; hlen = d; break }
         }
         val firsts = firstLetters(input, keys, keyW, hx, hy, hlen)
-        if (firsts.isEmpty()) return null
+        dbg("start(down=${downLetter ?: '-'}) -> ${firsts.joinToString("")}")
+        if (firsts.isEmpty()) { dbgPublish(); return null }
 
         val end = input.coordinates[n - 1]
         val endLetters = endLettersFor(end, keys, keyW)
-        if (endLetters.isEmpty()) return null
+        if (endLetters.isEmpty()) { dbgPublish(); return null }
         val keyH = keyHeight(keys, keyW)
 
         ensureCache(keys)
@@ -517,11 +578,15 @@ object SwipeEndCorrector {
                 names.add(w); logs.add(lg); fits.add(r.toDouble())
             }
         }
-        if (names.size < 2) return null
+        if (names.size < 2) { dbg("fast: <2 candidates"); dbgPublish(); return null }
         val order = names.indices.sortedByDescending { logs[it] }
         val top = order[0]
         val margin = logs[top] - logs[order[1]]
-        if (margin < FAST_MARGIN || fits[top] > FAST_MAX_FIT) return null
+        dbg("fast top: " + order.take(4).joinToString("  ") { "${names[it]}(${"%.1f".format(logs[it])})" } +
+            "  margin=${"%.2f".format(margin)} fit=${"%.2f".format(fits[top])}")
+        if (margin < FAST_MARGIN || fits[top] > FAST_MAX_FIT) { dbg("fast: not sure -> neural+rerank"); dbgPublish(); return null }
+        dbg("fast: ANSWERED")
+        dbgPublish()
 
         val take = order.take(MAX_RESULTS)
         return PredictionResult(
@@ -593,7 +658,6 @@ object SwipeEndCorrector {
      *    (model score for model words, commonness for dictionary words).
      * Returns the inputs unchanged when disabled or there is nothing to do.
      */
-    @Synchronized
     /**
      * Last line of defence for the first-letter rule: whatever happened earlier, no suggestion
      * may start with a letter other than the key the swipe began on (unless nothing else is left).
@@ -611,6 +675,7 @@ object SwipeEndCorrector {
         return PredictionResult(idx.map { r.words[it] }, idx.map { r.scores[it] })
     }
 
+    @Synchronized
     fun rerank(
         input: SwipeInput,
         words: List<String>,
@@ -619,7 +684,9 @@ object SwipeEndCorrector {
     ): PredictionResult {
         val keys = keyPositions
         val n = input.coordinates.size
+        dbg("rerank: model=" + words.take(5).joinToString(","))
         if (!enabled || keys == null || words.size != scores.size || n < 2) {
+            dbgPublish()
             return PredictionResult(words, scores)
         }
 
@@ -644,6 +711,7 @@ object SwipeEndCorrector {
             if (d >= 0.5f * keyW) { hx = dx; hy = dy; hlen = d; break }
         }
         val firsts = firstLetters(input, keys, keyW, hx, hy, hlen)
+        dbg("start(down=${downLetter ?: '-'}) -> ${firsts.joinToString("")}")
         var w0: List<String> = words
         var s0: List<Int> = scores
         if (firsts.isNotEmpty()) {
@@ -767,8 +835,10 @@ object SwipeEndCorrector {
             factor *= exp(endBoxLog(w, end, keys, keyW, keyH))
             adjusted.add(Pair(w, poolBase[i] * factor))
         }
-        if (adjusted.isEmpty()) return PredictionResult(words, scores)
+        if (adjusted.isEmpty()) { dbg("rerank: nothing scored"); dbgPublish(); return PredictionResult(words, scores) }
         val sorted = adjusted.sortedByDescending { it.second }.take(MAX_RESULTS)
+        dbg("rerank top: " + sorted.take(5).joinToString("  ") { "${it.first}(${it.second.toInt()})" })
+        dbgPublish()
 
         // Keep the best candidate's score where it was, so confidence thresholds elsewhere behave as before.
         val newTop = sorted.first().second

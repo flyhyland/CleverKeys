@@ -301,9 +301,30 @@ class SuggestionBar : LinearLayout {
 
         // Dynamically create TextViews for all suggestions
         try {
-            currentSuggestions.forEachIndexed { i, suggestion ->
+            // Display order: the word the app thinks you meant (or the original you typed, after an
+            // autocorrect) sits in the CENTRE of the first three slots, like the start/end hint does.
+            // Taps still use the original index, so the logic behind the bar is unchanged.
+            val centreIdx = currentSuggestions.indexOfFirst { it.startsWith("undo_orig:") }.let { if (it >= 0) it else 0 }
+            val others = currentSuggestions.indices.filter { it != centreIdx }
+            val displayOrder = ArrayList<Int>()
+            val single = currentSuggestions.size == 1 && !currentSuggestions[0].startsWith("dict_add:")
+            val threeSlot = currentSuggestions.size >= 2 || single
+            if (threeSlot) {
+                if (others.isNotEmpty()) displayOrder.add(others[0])
+                displayOrder.add(centreIdx)
+                displayOrder.addAll(others.drop(1))
+            } else {
+                displayOrder.addAll(currentSuggestions.indices)
+            }
+            val slotW = (resources.displayMetrics.widthPixels - dpToPx(context, 12)) / 3
+            if (single) {
+                addView(View(context).apply { layoutParams = LayoutParams(slotW, 1) })
+            }
+
+            displayOrder.forEachIndexed { pos, i ->
+                val suggestion = currentSuggestions[i]
                 // Add divider before each suggestion except the first
-                if (i > 0) {
+                if (pos > 0) {
                     addView(createDivider(context))
                 }
 
@@ -342,6 +363,14 @@ class SuggestionBar : LinearLayout {
 
                 val textView = createSuggestionView(context, i).apply {
                     text = displayText
+                    // The first three slots share the bar's width equally so the middle one is truly centred.
+                    if (threeSlot && pos < 3 && !isCenteredPrompt) {
+                        layoutParams = LayoutParams(slotW, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                            setMargins(0, 0, dpToPx(context, 4), 0)
+                        }
+                        minWidth = 0
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
 
                     // Center the "Add to dictionary?" prompt when it's the only suggestion
                     if (isCenteredPrompt) {

@@ -1081,6 +1081,7 @@ class Keyboard2View @JvmOverloads constructor(
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (SwipeEndCorrector.lastTrail != null) { SwipeEndCorrector.lastTrail = null; invalidate() }
+                if (SwipeEndCorrector.showDebug && SwipeEndCorrector.debugText.isNotEmpty()) { SwipeEndCorrector.debugText = ""; invalidate() }
                 val p = event.actionIndex
                 val tx = event.getX(p)
                 val ty = event.getY(p)
@@ -1478,7 +1479,23 @@ class Keyboard2View @JvmOverloads constructor(
             drawSwipeTrail(canvas)
         } else {
             drawKeptTrail(canvas)
+            drawSwipeDebug(canvas)
         }
+    }
+
+    private val _dbgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFF00.toInt(); typeface = android.graphics.Typeface.MONOSPACE }
+    private val _dbgBg = Paint().apply { color = 0xCC000000.toInt() }
+
+    /** Debug overlay (Swipe Training screen -> show swipe debug): what the swipe logic decided. */
+    private fun drawSwipeDebug(canvas: Canvas) {
+        if (!SwipeEndCorrector.showDebug) return
+        val text = SwipeEndCorrector.debugText.ifEmpty { "swipe debug on (build ${SwipeEndCorrector.BUILD_TAG}) - swipe a word" }
+        val dens = resources.displayMetrics.density
+        _dbgPaint.textSize = 10f * dens
+        val lines = text.split('\n').filter { it.isNotEmpty() }
+        val lh = _dbgPaint.textSize * 1.2f
+        canvas.drawRect(0f, 0f, width.toFloat(), lh * lines.size + 6f * dens, _dbgBg)
+        lines.forEachIndexed { i, l -> canvas.drawText(l, 4f * dens, lh * (i + 1), _dbgPaint) }
     }
 
     /** Last swipe's trail, kept visible until the next touch (setting lives on the Swipe Training screen). */
