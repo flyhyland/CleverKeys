@@ -309,7 +309,14 @@ class SuggestionBar : LinearLayout {
             val displayOrder = ArrayList<Int>()
             val single = currentSuggestions.size == 1 && !currentSuggestions[0].startsWith("dict_add:")
             val threeSlot = currentSuggestions.size >= 2 || single
-            if (threeSlot) {
+            val hintCentre = currentSuggestions[centreIdx].startsWith("start_key:")
+            if (hintCentre && currentSuggestions.size >= 2) {
+                // While swiping: the hint in the middle, the top suggestion on its right.
+                if (others.size >= 2) displayOrder.add(others[1])
+                displayOrder.add(centreIdx)
+                displayOrder.add(others[0])
+                displayOrder.addAll(others.drop(2))
+            } else if (threeSlot) {
                 if (others.isNotEmpty()) displayOrder.add(others[0])
                 displayOrder.add(centreIdx)
                 displayOrder.addAll(others.drop(1))
@@ -319,7 +326,7 @@ class SuggestionBar : LinearLayout {
             val slotW = (resources.displayMetrics.widthPixels - dpToPx(context, 24)) / 3
             // Empty slots on either side keep the middle slot in the exact middle, whatever the bar does with spare room.
             fun spacer() = View(context).apply { layoutParams = LayoutParams(slotW, 1).apply { setMargins(0, 0, dpToPx(context, 4), 0) } }
-            if (single) addView(spacer())
+            if (single || (hintCentre && currentSuggestions.size == 2)) addView(spacer())
 
             displayOrder.forEachIndexed { pos, i ->
                 val suggestion = currentSuggestions[i]
@@ -420,7 +427,8 @@ class SuggestionBar : LinearLayout {
         // Pad to three slots so a short list stays centred
         try {
             val shown = if (currentSuggestions.size == 1 && !currentSuggestions[0].startsWith("dict_add:")) 1 else currentSuggestions.size
-            if (currentSuggestions.size in 1..2 && !currentSuggestions[0].startsWith("dict_add:")) {
+            val hintWithOne = currentSuggestions.size == 2 && currentSuggestions.any { it.startsWith("start_key:") }
+            if (currentSuggestions.size in 1..2 && !hintWithOne && !currentSuggestions[0].startsWith("dict_add:")) {
                 val slotW2 = (resources.displayMetrics.widthPixels - dpToPx(context, 24)) / 3
                 val need = if (shown == 1) 1 else 1
                 repeat(need) {

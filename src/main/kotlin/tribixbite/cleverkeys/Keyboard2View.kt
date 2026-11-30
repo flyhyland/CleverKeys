@@ -1076,6 +1076,7 @@ class Keyboard2View @JvmOverloads constructor(
                 _pointers.onTouchUp(event.getPointerId(event.actionIndex))
                 if (_startShown) {
                     _startShown = false
+                    invalidate()
                     // The suggestions take over; if no swipe came of it, tidy the letter away.
                     postDelayed({ SwipeEndCorrector.onStartKey?.invoke(null) }, 700)
                 }
@@ -1133,6 +1134,7 @@ class Keyboard2View @JvmOverloads constructor(
                             _shownText = text
                             SwipeEndCorrector.onStartKey?.invoke(text)
                         }
+                        invalidate()
                     }
                 }
             }
@@ -1483,6 +1485,34 @@ class Keyboard2View @JvmOverloads constructor(
             drawKeptTrail(canvas)
             drawSwipeDebug(canvas)
         }
+        drawFingerHint(canvas)
+    }
+
+    private val _pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF21E1E1E.toInt(); style = Paint.Style.FILL }
+    private val _pillEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4285F4.toInt(); style = Paint.Style.STROKE }
+    private val _pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt(); typeface = android.graphics.Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+    }
+
+    /** "first letter -> current letter" in a small pill floating just above the finger while swiping. */
+    private fun drawFingerHint(canvas: Canvas) {
+        if (!_startShown || _shownText.isEmpty()) return
+        val dens = resources.displayMetrics.density
+        _pillText.textSize = 24f * dens
+        _pillEdge.strokeWidth = 2f * dens
+        val tw = _pillText.measureText(_shownText)
+        val padX = 14f * dens
+        val h = 44f * dens
+        val w = tw + 2 * padX
+        var cx = _curX
+        cx = cx.coerceIn(w / 2f + 2f * dens, (width - w / 2f - 2f * dens).coerceAtLeast(w / 2f))
+        // Above the finger (clear of the fingertip), but never off the top of the keyboard.
+        var top = _curY - 90f * dens - h
+        if (top < 2f * dens) top = 2f * dens
+        val r = h / 2f
+        canvas.drawRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, r, r, _pillBg)
+        canvas.drawRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, r, r, _pillEdge)
+        canvas.drawText(_shownText, cx, top + h / 2f - (_pillText.ascent() + _pillText.descent()) / 2f, _pillText)
     }
 
     private var _curX = 0f

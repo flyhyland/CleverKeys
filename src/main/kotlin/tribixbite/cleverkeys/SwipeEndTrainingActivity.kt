@@ -154,7 +154,23 @@ class SwipeEndTrainingActivity : Activity() {
                 val n = SwipeEndCorrector.importJson(this@SwipeEndTrainingActivity, t)
                 updateStatus()
                 Toast.makeText(this@SwipeEndTrainingActivity,
-                    if (n < 0) "Clipboard doesn't hold exported training data" else "Added $n swipes", Toast.LENGTH_SHORT).show()
+                    if (n == -2) "That backup is from an older version (measured against wrong key positions) - not imported" else if (n < 0) "Clipboard doesn't hold exported training data" else "Added $n swipes", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Import an OLD backup and convert it (adds to what's saved)"
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@SwipeEndTrainingActivity)?.toString() ?: ""
+                val n = SwipeEndCorrector.importOldJson(this@SwipeEndTrainingActivity, t)
+                updateStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity,
+                    when {
+                        n == -3 -> "Tap the swipe box above so the keyboard shows, then try again"
+                        n < 0 -> "Clipboard doesn't hold an exported backup"
+                        else -> "Added $n converted swipes"
+                    }, Toast.LENGTH_LONG).show()
             }
         })
 
@@ -168,7 +184,11 @@ class SwipeEndTrainingActivity : Activity() {
             }
         })
 
-        setContentView(root)
+        val scroll = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        }
+        setContentView(scroll)
         nextWord()
     }
 

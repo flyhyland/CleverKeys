@@ -25,7 +25,7 @@ import kotlin.math.sqrt
  */
 object SwipeEndCorrector {
     private const val PREFS = "swipe_end_corrector"
-    private const val KEY_SAMPLES = "samples_v2"
+    private const val KEY_SAMPLES = "samples_v3"
     private const val KEY_ENABLED = "enabled"
     private const val MAX_SAMPLES = 1500
     private const val MAX_RECORD_DIST_PX = 220f
@@ -58,6 +58,7 @@ object SwipeEndCorrector {
     private const val DICT_LIMIT = 200
     /** Base score of a dictionary-only candidate relative to the model's best score. */
     private const val DICT_FLOOR = 0.7
+    private const val MAX_HABIT_SHIFT_PX = 40f
     private const val MAX_RESULTS = 10
 
     /** One training swipe: aimed letter and end point relative to that key's centre. */
@@ -93,6 +94,43 @@ object SwipeEndCorrector {
     fun setHighlightKeys(context: Context, on: Boolean) {
         highlightKeys = on
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("highlight_keys", on).apply()
+    }
+
+    /** The old (guessed) key centres, kept only to convert training data recorded by older builds. */
+    @Volatile @JvmField var oldEstimate: Map<Char, PointF>? = null
+
+    /**
+     * Converts a version-1 backup: those swipes were measured against the old guessed key centres, so each one is
+     * shifted by (old centre - real centre) for its letter. Returns the number added, -2 if the text isn't
+     * a backup, -3 if the keyboard hasn't been measured yet (show the keyboard first, then try again).
+     * Only meaningful if the keyboard was the same size when the swipes were recorded.
+     */
+    @Synchronized
+    fun importOldJson(context: Context, text: String): Int {
+        val oldPos = oldEstimate
+        val realPos = keyPositions
+        if (oldPos == null || realPos == null) return -3
+        return try {
+            val arr = org.json.JSONObject(text.trim()).getJSONArray("samples")
+            var added = 0
+            for (i in 0 until arr.length()) {
+                val a = arr.getJSONArray(i)
+                val c = a.getString(0).firstOrNull() ?: continue
+                val o = oldPos[c] ?: continue
+                val t = realPos[c] ?: continue
+                val ox = a.getDouble(1).toFloat() + (o.x - t.x)
+                val oy = a.getDouble(2).toFloat() + (o.y - t.y)
+                if (hypot(ox, oy) > MAX_RECORD_DIST_PX) continue
+                samples.add(Sample(c, ox, oy))
+                added++
+            }
+            while (samples.size > MAX_SAMPLES) samples.removeAt(0)
+            rebuild()
+            save(context)
+            added
+        } catch (e: Exception) {
+            -2
+        }
     }
 
     /** Debug overlay: prints on the keyboard what the swipe logic decided (setting on the Swipe Training screen). */
@@ -250,7 +288,7 @@ object SwipeEndCorrector {
     fun exportJson(): String {
         val root = org.json.JSONObject()
         root.put("format", "cleverkeys-swipe-training")
-        root.put("version", 1)
+        root.put("version", 2)
         val arr = JSONArray()
         for (s in samples) arr.put(JSONArray().put(s.letter.toString()).put(s.ox.toDouble()).put(s.oy.toDouble()))
         root.put("samples", arr)
@@ -261,7 +299,10 @@ object SwipeEndCorrector {
     @Synchronized
     fun importJson(context: Context, text: String): Int {
         return try {
-            val arr = org.json.JSONObject(text.trim()).getJSONArray("samples")
+            val obj = org.json.JSONObject(text.trim())
+            // Version 1 data was measured against the old, slightly wrong key positions and would skew results.
+            if (obj.optInt("version", 1) < 2) return -2
+            val arr = obj.getJSONArray("samples")
             var added = 0
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONArray(i)
@@ -296,8 +337,9 @@ object SwipeEndCorrector {
         var cnt = 0
         for ((letter, list) in byLetter) {
             if (list.size < MIN_PER_LETTER) continue
-            val mx = list.sumOf { it.ox.toDouble() }.toFloat() / list.size
-            val my = list.sumOf { it.oy.toDouble() }.toFloat() / list.size
+            // A habit can move a key's end spot by at most ~a third of a key, so a few odd swipes can't drag it far.
+            val mx = (list.sumOf { it.ox.toDouble() }.toFloat() / list.size).coerceIn(-MAX_HABIT_SHIFT_PX, MAX_HABIT_SHIFT_PX)
+            val my = (list.sumOf { it.oy.toDouble() }.toFloat() / list.size).coerceIn(-MAX_HABIT_SHIFT_PX, MAX_HABIT_SHIFT_PX)
             p[letter] = Profile(mx, my, list.size)
             for (s in list) {
                 val dx = s.ox - mx
@@ -458,7 +500,10 @@ object SwipeEndCorrector {
         letters.filter { it.key !in out && boxDist(it.value) <= 0.10f * keyW }
             .sortedBy { boxDist(it.value) }.forEach { out.add(it.key); why.append("${it.key}=edge(${boxDist(it.value).toInt()}px) ") }
         // 3) Letters this user habitually lands near when finishing on them (learned in training).
+        //    Only used when the finger did NOT end inside a key: being inside a key is decisive.
+        val endedInside = out.isNotEmpty() && boxDist(letters.first { it.key == out.first() }.value) == 0f
         for ((c, pos) in letters) {
+            if (endedInside) break
             val prof = profiles[c] ?: continue
             if (c in out) continue
             if (hypot(end.x - (pos.x + prof.mx), end.y - (pos.y + prof.my)) <= 0.30f * keyW) { out.add(c); why.append("$c=habit ") }

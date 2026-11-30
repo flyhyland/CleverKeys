@@ -334,11 +334,20 @@ class NeuralLayoutHelper(
         // Best source: the view itself, which uses the same geometry as touch handling.
         try {
             val exact = _keyboardView!!.letterCenters()
-            if (exact != null && exact.size >= 20) return exact
+            if (exact != null && exact.size >= 20) {
+                // Keep the old guess too: it is what older training data was measured against (see SwipeEndCorrector.importOldJson).
+                try { SwipeEndCorrector.oldEstimate = estimateKeyPositions() } catch (e: Exception) { }
+                return exact
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Exact key centres unavailable, using estimate", e)
         }
 
+        return estimateKeyPositions()
+    }
+
+    /** The original CleverKeys guess at key centres, worked out from the view's size. */
+    private fun estimateKeyPositions(): Map<Char, PointF>? {
         return try {
             // Use reflection to access keyboard data from view
             val keyboardField = _keyboardView!!.javaClass.getDeclaredField("_keyboard")

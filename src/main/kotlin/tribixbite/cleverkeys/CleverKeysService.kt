@@ -606,15 +606,22 @@ class CleverKeysService : InputMethodService(),
         return _layoutManager?.refresh_special_layout(info)
     }
 
+    private var swipeHeldSuggestions: List<String> = emptyList()
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         // While a swipe is under way, show the letter it started on in the suggestion bar.
         SwipeEndCorrector.onStartKey = { letter ->
             val bar = _suggestionBar
             if (bar != null) {
+                val cur = bar.getCurrentSuggestions()
                 if (letter != null) {
-                    bar.setSuggestions(listOf("start_key:$letter"))
-                } else if (bar.getCurrentSuggestions().all { it.startsWith("start_key:") }) {
-                    bar.clearSuggestions()
+                    // Keep the (up to two) plain suggestions that were showing; they stay beside the hint.
+                    if (cur.none { it.startsWith("start_key:") }) {
+                        swipeHeldSuggestions = cur.filter { !it.contains(':') && it.isNotBlank() }.take(2)
+                    }
+                    bar.setSuggestions(listOf("start_key:$letter") + swipeHeldSuggestions)
+                } else if (cur.any { it.startsWith("start_key:") }) {
+                    if (swipeHeldSuggestions.isNotEmpty()) bar.setSuggestions(swipeHeldSuggestions) else bar.clearSuggestions()
                 }
             }
         }
