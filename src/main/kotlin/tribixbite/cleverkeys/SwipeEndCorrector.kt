@@ -83,6 +83,18 @@ object SwipeEndCorrector {
     /** true: backspace after an autocorrect puts back what I typed. false: it just deletes, and my word is offered in the suggestion bar. */
     @Volatile @JvmField var backspaceRevert: Boolean = true
 
+    /** Swipe trail fades from green (start) to red (end) so crossings can be read; keys under the finger light up. */
+    @Volatile @JvmField var gradientTrail: Boolean = true
+    @Volatile @JvmField var highlightKeys: Boolean = true
+    fun setGradientTrail(context: Context, on: Boolean) {
+        gradientTrail = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gradient_trail", on).apply()
+    }
+    fun setHighlightKeys(context: Context, on: Boolean) {
+        highlightKeys = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("highlight_keys", on).apply()
+    }
+
     /** Debug overlay: prints on the keyboard what the swipe logic decided (setting on the Swipe Training screen). */
     const val BUILD_TAG = "dbg1"
     @Volatile @JvmField var showDebug: Boolean = false
@@ -165,6 +177,8 @@ object SwipeEndCorrector {
             closeQuoteOnPaste = prefs.getBoolean("close_quote_paste", true)
             backspaceUndoPaste = prefs.getBoolean("backspace_undo_paste", true)
             showDebug = prefs.getBoolean("swipe_debug", false)
+            gradientTrail = prefs.getBoolean("gradient_trail", true)
+            highlightKeys = prefs.getBoolean("highlight_keys", true)
             fastMode = prefs.getBoolean("fast_mode", true)
             val json = prefs.getString(KEY_SAMPLES, null) ?: return
             val arr = JSONArray(json)

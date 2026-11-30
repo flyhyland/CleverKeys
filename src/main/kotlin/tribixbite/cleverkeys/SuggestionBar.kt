@@ -316,10 +316,10 @@ class SuggestionBar : LinearLayout {
             } else {
                 displayOrder.addAll(currentSuggestions.indices)
             }
-            val slotW = (resources.displayMetrics.widthPixels - dpToPx(context, 12)) / 3
-            if (single) {
-                addView(View(context).apply { layoutParams = LayoutParams(slotW, 1) })
-            }
+            val slotW = (resources.displayMetrics.widthPixels - dpToPx(context, 24)) / 3
+            // Empty slots on either side keep the middle slot in the exact middle, whatever the bar does with spare room.
+            fun spacer() = View(context).apply { layoutParams = LayoutParams(slotW, 1).apply { setMargins(0, 0, dpToPx(context, 4), 0) } }
+            if (single) addView(spacer())
 
             displayOrder.forEachIndexed { pos, i ->
                 val suggestion = currentSuggestions[i]
@@ -416,6 +416,18 @@ class SuggestionBar : LinearLayout {
         } catch (e: Exception) {
             Log.e("SuggestionBar", "Error updating suggestion views: ${e.message}")
         }
+
+        // Pad to three slots so a short list stays centred
+        try {
+            val shown = if (currentSuggestions.size == 1 && !currentSuggestions[0].startsWith("dict_add:")) 1 else currentSuggestions.size
+            if (currentSuggestions.size in 1..2 && !currentSuggestions[0].startsWith("dict_add:")) {
+                val slotW2 = (resources.displayMetrics.widthPixels - dpToPx(context, 24)) / 3
+                val need = if (shown == 1) 1 else 1
+                repeat(need) {
+                    addView(View(context).apply { layoutParams = LayoutParams(slotW2, 1).apply { setMargins(0, 0, dpToPx(context, 4), 0) } })
+                }
+            }
+        } catch (e: Exception) { }
 
         // Show or hide the entire bar based on suggestions (unless always visible mode)
         // NOTE: Visibility is now controlled by the parent HorizontalScrollView

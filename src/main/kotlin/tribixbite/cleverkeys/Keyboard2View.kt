@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import kotlin.math.abs
 import kotlin.math.hypot
 import android.inputmethodservice.InputMethodService
 import android.os.Build.VERSION
@@ -1115,6 +1116,7 @@ class Keyboard2View @JvmOverloads constructor(
                 }
                 for (p in 0 until event.pointerCount)
                     _pointers.onTouchMove(event.getX(p), event.getY(p), event.getPointerId(p))
+                _curX = event.getX(0); _curY = event.getY(0)
                 // Once the finger is clearly swiping, show the letter it started on in the suggestion bar.
                 val dl = SwipeEndCorrector.downLetter
                 if (dl != null && event.pointerCount == 1) {
@@ -1483,6 +1485,49 @@ class Keyboard2View @JvmOverloads constructor(
         }
     }
 
+    private var _curX = 0f
+    private var _curY = 0f
+    private val _gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val _hlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val _gradHsv = floatArrayOf(0f, 0.85f, 1f)
+
+    /** Trail drawn in short pieces whose colour runs blue -> purple from start to end; later pieces sit on top. */
+    private fun drawGradientPath(canvas: Canvas, pts: List<PointF>, width: Float) {
+        val n = pts.size
+        if (n < 2) return
+        _gradPaint.strokeWidth = width
+        for (i in 1 until n) {
+            val t = i.toFloat() / (n - 1)
+            _gradHsv[0] = 215f + 75f * t
+            _gradPaint.color = android.graphics.Color.HSVToColor(235, _gradHsv)
+            canvas.drawLine(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, _gradPaint)
+        }
+    }
+
+    /** While swiping: start key glows green, the key under the finger glows yellow. */
+    private fun drawKeyHighlights(canvas: Canvas) {
+        if (!SwipeEndCorrector.highlightKeys) return
+        val lc = letterCenters() ?: return
+        val q = lc['q']
+        val a = lc['a']
+        val halfH = (if (q != null && a != null) abs(a.y - q.y) else _keyWidth * 1.2f) / 2f * 0.94f
+        val halfW = _keyWidth / 2f * 0.94f
+        val r = 8f * resources.displayMetrics.density
+        val start = SwipeEndCorrector.downLetter
+        var cur: Char? = null
+        for ((c, p) in lc) {
+            if (c in 'a'..'z' && abs(_curX - p.x) <= _keyWidth / 2f && abs(_curY - p.y) <= halfH / 0.94f) { cur = c; break }
+        }
+        fun glow(c: Char?, argb: Int) {
+            val p = if (c != null) lc[c] else null
+            if (p == null) return
+            _hlPaint.color = argb
+            canvas.drawRoundRect(p.x - halfW, p.y - halfH, p.x + halfW, p.y + halfH, r, r, _hlPaint)
+        }
+        glow(start, 0x7030D158)
+        if (cur != null && cur != start) glow(cur, 0x80FFD60A.toInt())
+    }
+
     private val _dbgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFF00.toInt(); typeface = android.graphics.Typeface.MONOSPACE }
     private val _dbgBg = Paint().apply { color = 0xCC000000.toInt() }
 
@@ -1507,7 +1552,8 @@ class Keyboard2View @JvmOverloads constructor(
         _swipeTrailPath.rewind()
         _swipeTrailPath.moveTo(pts[0].x, pts[0].y)
         for (i in 1 until pts.size) _swipeTrailPath.lineTo(pts[i].x, pts[i].y)
-        canvas.drawPath(_swipeTrailPath, paint)
+        if (SwipeEndCorrector.gradientTrail) drawGradientPath(canvas, pts, paint.strokeWidth)
+        else canvas.drawPath(_swipeTrailPath, paint)
         val dens = resources.displayMetrics.density
 
         // Green arrowhead where the swipe started, red where it ended.
@@ -1594,7 +1640,9 @@ class Keyboard2View @JvmOverloads constructor(
             paint.color = android.graphics.Color.HSVToColor(200, floatArrayOf(hue, 0.8f, 1.0f))
         }
 
-        canvas.drawPath(_swipeTrailPath, paint)
+        drawKeyHighlights(canvas)
+        if (SwipeEndCorrector.gradientTrail) drawGradientPath(canvas, swipePath, paint.strokeWidth)
+        else canvas.drawPath(_swipeTrailPath, paint)
 
         // Handle sparkle effect
         if (_config?.swipe_trail_effect == "sparkle") {
