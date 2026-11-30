@@ -83,7 +83,7 @@ object SwipeEndCorrector {
     /** true: backspace after an autocorrect puts back what I typed. false: it just deletes, and my word is offered in the suggestion bar. */
     @Volatile @JvmField var backspaceRevert: Boolean = true
 
-    /** Swipe trail fades from green (start) to red (end) so crossings can be read; keys under the finger light up. */
+    /** Swipe trail fades from blue (start) to purple (end) so crossings can be read; keys under the finger light up. */
     @Volatile @JvmField var gradientTrail: Boolean = true
     @Volatile @JvmField var highlightKeys: Boolean = true
     fun setGradientTrail(context: Context, on: Boolean) {

@@ -116,12 +116,6 @@ class SwipeEndTrainingActivity : Activity() {
         })
 
         root.addView(Switch(this).apply {
-            text = "Light up the key I started on (green) and the key under my finger (yellow) while swiping"
-            isChecked = SwipeEndCorrector.highlightKeys
-            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setHighlightKeys(this@SwipeEndTrainingActivity, on) }
-        })
-
-        root.addView(Switch(this).apply {
             text = "Show swipe debug on the keyboard (for finding why a word was picked)"
             isChecked = SwipeEndCorrector.showDebug
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setShowDebug(this@SwipeEndTrainingActivity, on) }

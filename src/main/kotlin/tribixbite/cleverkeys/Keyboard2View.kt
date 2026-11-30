@@ -1498,8 +1498,11 @@ class Keyboard2View @JvmOverloads constructor(
         _gradPaint.strokeWidth = width
         for (i in 1 until n) {
             val t = i.toFloat() / (n - 1)
-            _gradHsv[0] = 215f + 75f * t
-            _gradPaint.color = android.graphics.Color.HSVToColor(235, _gradHsv)
+            // #4285F4 (the search-magnifier blue) fading into purple #9B3DD6
+            val r = (0x42 + (0x9B - 0x42) * t).toInt()
+            val g = (0x85 + (0x3D - 0x85) * t).toInt()
+            val b = (0xF4 + (0xD6 - 0xF4) * t).toInt()
+            _gradPaint.color = android.graphics.Color.argb(235, r, g, b)
             canvas.drawLine(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, _gradPaint)
         }
     }
@@ -1640,7 +1643,6 @@ class Keyboard2View @JvmOverloads constructor(
             paint.color = android.graphics.Color.HSVToColor(200, floatArrayOf(hue, 0.8f, 1.0f))
         }
 
-        drawKeyHighlights(canvas)
         if (SwipeEndCorrector.gradientTrail) drawGradientPath(canvas, swipePath, paint.strokeWidth)
         else canvas.drawPath(_swipeTrailPath, paint)
 
