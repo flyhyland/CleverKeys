@@ -163,14 +163,18 @@ class SwipeEndTrainingActivity : Activity() {
             setOnClickListener {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@SwipeEndTrainingActivity)?.toString() ?: ""
-                val n = SwipeEndCorrector.importOldJson(this@SwipeEndTrainingActivity, t)
+                SwipeEndCorrector.importOldJson(this@SwipeEndTrainingActivity, t)
                 updateStatus()
-                Toast.makeText(this@SwipeEndTrainingActivity,
-                    when {
-                        n == -3 -> "Tap the swipe box above so the keyboard shows, then try again"
-                        n < 0 -> "Clipboard doesn't hold an exported backup"
-                        else -> "Added $n converted swipes"
-                    }, Toast.LENGTH_LONG).show()
+                val tv = TextView(this@SwipeEndTrainingActivity).apply {
+                    text = SwipeEndCorrector.lastImportReport
+                    setTextIsSelectable(true)
+                    setPadding(48, 32, 48, 0)
+                }
+                android.app.AlertDialog.Builder(this@SwipeEndTrainingActivity)
+                    .setTitle("Conversion result")
+                    .setView(tv)
+                    .setPositiveButton("OK", null)
+                    .show()
             }
         })
 

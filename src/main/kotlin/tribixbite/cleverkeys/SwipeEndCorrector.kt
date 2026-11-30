@@ -105,30 +105,49 @@ object SwipeEndCorrector {
      * a backup, -3 if the keyboard hasn't been measured yet (show the keyboard first, then try again).
      * Only meaningful if the keyboard was the same size when the swipes were recorded.
      */
+    /** Plain-text account of the last old-backup conversion, shown to the user so a failure can be diagnosed. */
+    @Volatile @JvmField var lastImportReport: String = ""
+
     @Synchronized
     fun importOldJson(context: Context, text: String): Int {
         val oldPos = oldEstimate
         val realPos = keyPositions
-        if (oldPos == null || realPos == null) return -3
+        if (oldPos == null || realPos == null) {
+            lastImportReport = "Keyboard not measured yet (old=${oldPos?.size}, real=${realPos?.size}). Tap the swipe box so the keyboard shows, then retry."
+            return -3
+        }
         return try {
             val arr = org.json.JSONObject(text.trim()).getJSONArray("samples")
-            var added = 0
+            var added = 0; var noOld = 0; var noReal = 0; var tooFar = 0
+            var sumDx = 0f; var sumDy = 0f
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONArray(i)
                 val c = a.getString(0).firstOrNull() ?: continue
-                val o = oldPos[c] ?: continue
-                val t = realPos[c] ?: continue
-                val ox = a.getDouble(1).toFloat() + (o.x - t.x)
-                val oy = a.getDouble(2).toFloat() + (o.y - t.y)
-                if (hypot(ox, oy) > MAX_RECORD_DIST_PX) continue
+                val o = oldPos[c]
+                if (o == null) { noOld++; continue }
+                val t = realPos[c]
+                if (t == null) { noReal++; continue }
+                val dx = o.x - t.x
+                val dy = o.y - t.y
+                val ox = a.getDouble(1).toFloat() + dx
+                val oy = a.getDouble(2).toFloat() + dy
+                if (hypot(ox, oy) > 300f) { tooFar++; continue }
+                sumDx += dx; sumDy += dy
                 samples.add(Sample(c, ox, oy))
                 added++
             }
             while (samples.size > MAX_SAMPLES) samples.removeAt(0)
             rebuild()
             save(context)
+            fun fmt(m: Map<Char, PointF>, c: Char) = m[c]?.let { "(${it.x.toInt()},${it.y.toInt()})" } ?: "none"
+            lastImportReport = "In backup: ${arr.length()}. Added: $added. Skipped: no old position $noOld, no real position $noReal, " +
+                "still too far after shifting $tooFar.\n" +
+                (if (added > 0) "Average shift applied: x %.0f px, y %.0f px.\n".format(sumDx / added, sumDy / added) else "") +
+                "Old guess vs real centre:  q ${fmt(oldPos, 'q')} vs ${fmt(realPos, 'q')},  a ${fmt(oldPos, 'a')} vs ${fmt(realPos, 'a')},  " +
+                "z ${fmt(oldPos, 'z')} vs ${fmt(realPos, 'z')}  (keys known: old ${oldPos.size}, real ${realPos.size})"
             added
         } catch (e: Exception) {
+            lastImportReport = "Couldn't read the clipboard as a backup: ${e.message}"
             -2
         }
     }
