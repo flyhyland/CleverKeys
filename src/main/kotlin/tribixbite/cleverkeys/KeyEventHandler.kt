@@ -93,7 +93,10 @@ class KeyEventHandler(
 
         when (key.getKind()) {
             KeyValue.Kind.Char -> sendText(key.getChar().toString(), isKeyRepeat)
-            KeyValue.Kind.String -> sendText(key.getString(), isKeyRepeat)
+            KeyValue.Kind.String -> {
+                EmojiUsage.noteTap(key.getString())
+                sendText(key.getString(), isKeyRepeat)
+            }
             KeyValue.Kind.Event -> recv.handle_event_key(key.getEvent())
             KeyValue.Kind.Keyevent -> {
                 // Tag dialog mode — highest priority modal overlay

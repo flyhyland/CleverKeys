@@ -356,8 +356,8 @@ class SuggestionBar : LinearLayout {
                         val exactWord = suggestion.removePrefix("exact_add:")
                         "+$exactWord"
                     }
-                    // Debug scores mode
-                    showDebugScores && i < currentScores.size && currentScores.isNotEmpty() -> {
+                    // Debug scores mode (not for the special hint / undo items)
+                    showDebugScores && !isUndoOrig && !isStartKey && i < currentScores.size && currentScores.isNotEmpty() -> {
                         "$suggestion\n${currentScores[i]}"
                     }
                     // "What I typed" offered after an autocorrect (undo_orig:word\u0001corrected -> word)

@@ -821,6 +821,7 @@ class CleverKeysService : InputMethodService(),
         super.onFinishInputView(finishingInput)
         _keyboardView.reset()
         SwipeEndCorrector.lastTrail = null
+        SwipeEndCorrector.flush(this)
         AutocorrectHistory.clear()
 
         // Clear suggestions to prevent stale state/crashes on app switch

@@ -82,22 +82,28 @@ class KeyboardReceiver(
     private enum class PaneType { NONE, EMOJI, CLIPBOARD, GIF }
 
     // Emoji-on-the-keys mode: the keyboard's own keys become emoji, page by page.
+    // The bottom row has one key per category. On every page the top row is the 10 emoji you use most in that category.
     private var emojiKeysActive: Boolean = false
     private var emojiPage: Int = 0
-    private var emojiPages: List<List<String>>? = null
+    private var categoryItems: List<List<String>>? = null
 
-    /** Emoji grouped into pages of 30 (never mixing categories), only ones this phone can draw. */
-    private fun buildEmojiPages(): List<List<String>> {
-        emojiPages?.let { return it }
+    private fun canDrawEmoji(paint: android.graphics.Paint, s: String): Boolean =
+        Build.VERSION.SDK_INT < 23 || paint.hasGlyph(s)
+
+    /** Every emoji this phone can draw, by category, in the emoji list's own order (skin-tone copies left out). */
+    private fun buildCategoryItems(): List<List<String>> {
+        categoryItems?.let { return it }
         Emoji.init(keyboard2.resources)
         val paint = android.graphics.Paint()
-        val pages = ArrayList<List<String>>()
-        for (g in 0 until Emoji.getNumGroups()) {
+        val result = ArrayList<List<String>>()
+        // Groups: 0 smileys, 1 people & body, 2 animals, 3 food, 4 travel, 5 activities, 6 objects, 7 symbols, 8 flags.
+        // Later groups (a few brand-new emoji and text emoticons like :-) ) are left out.
+        val usedGroups = minOf(Emoji.getNumGroups(), 9)
+        for (g in 0 until usedGroups) {
             val items = ArrayList<String>()
             val seen = HashSet<String>()
             for (e in Emoji.getEmojisByGroup(g)) {
                 val s = e.kv().getString()
-                // Skip skin-tone variants (the plain yellow one is enough) and anything this phone can't draw.
                 var tone = false
                 var ci = 0
                 while (ci < s.length) {
@@ -106,50 +112,80 @@ class KeyboardReceiver(
                     ci += Character.charCount(cp)
                 }
                 if (tone) continue
-                if (Build.VERSION.SDK_INT >= 23 && !paint.hasGlyph(s)) continue
+                if (!canDrawEmoji(paint, s)) continue
                 if (seen.add(s)) items.add(s)
             }
-            var i = 0
-            while (i < items.size) {
-                pages.add(items.subList(i, minOf(i + 37, items.size)))
-                i += 37
-            }
+            result.add(items)
         }
-        emojiPages = pages
-        return pages
+        categoryItems = result
+        return result
     }
 
-    /** Shows the current emoji page on the keyboard's own keys, laid out like the symbols pages. */
+    /** Pages for all categories (top row = your most used in that category) and where each category starts. */
+    private fun buildPages(): Pair<List<List<String>>, IntArray> {
+        val cats = buildCategoryItems()
+        val pages = ArrayList<List<String>>()
+        val starts = IntArray(cats.size)
+        for ((c, items) in cats.withIndex()) {
+            starts[c] = pages.size
+            val top = EmojiUsage.topOf(items, 10)
+            val rest = items.filter { it !in top }
+            if (rest.isEmpty()) { pages.add(top); continue }
+            var i = 0
+            while (i < rest.size) {
+                pages.add(top + rest.subList(i, minOf(i + 26, rest.size)))
+                i += 26
+            }
+        }
+        return Pair(pages, starts)
+    }
+
+    /** Shows the current emoji page on the keyboard's own keys. */
     private fun showEmojiKeys(): Boolean {
-        val pages = buildEmojiPages()
+        EmojiUsage.init(context)
+        EmojiUsage.activeCheck = { emojiKeysActive }
+        val (pages, _) = buildPages()
         if (pages.isEmpty()) return false
         emojiPage = ((emojiPage % pages.size) + pages.size) % pages.size
         val items = pages[emojiPage]
         val sb = StringBuilder()
         sb.append("<keyboard bottom_row=\"false\" locale_extra_keys=\"false\" embedded_number_row=\"false\">")
         var idx = 0
-        // Rows of 10, 10, 10, then 7 between the page key and backspace (37 per page).
+        // Rows of 10, 10, 10, then 6 between the back/forward keys and backspace (36 per page).
         for (r in 0 until 4) {
-            val count = if (r == 3) 7 else 10
+            val count = if (r == 3) 6 else 10
             sb.append(if (r == 0) "<row height=\"0.88\">" else "<row>")
-            if (r == 3) sb.append("<key width=\"1.5\" key0=\"${emojiPage + 1}/${pages.size}:switch_forward\"/>")
+            if (r == 3) {
+                sb.append("<key width=\"1\" key0=\"‹:switch_backward\"/>")
+                sb.append("<key width=\"1\" key0=\"›:switch_forward\"/>")
+            }
             for (c in 0 until count) {
                 if (idx < items.size) sb.append("<key key0=\"").append(items[idx]).append("\"/>")
                 idx++
             }
-            if (r == 3) sb.append("<key width=\"1.5\" key0=\"backspace\"/>")
+            if (r == 3) sb.append("<key width=\"2\" key0=\"backspace\"/>")
             sb.append("</row>")
         }
+        // Bottom row: ABC, one jump key per category, enter.
+        val icons = listOf("\uD83D\uDE00", "\uD83D\uDC4B", "\uD83D\uDC36", "\uD83C\uDF54", "\u2708\uFE0F",
+            "\u26BD", "\uD83D\uDCA1", "\uD83D\uDD23", "\uD83C\uDFF3\uFE0F")
         sb.append("<row>")
-        sb.append("<key width=\"1.5\" key0=\"ABC:switch_text\"/>")
-        sb.append("<key width=\"1.5\" key0=\"&lt;:switch_backward\"/>")
-        sb.append("<key width=\"5\" key0=\"space\"/>")
-        sb.append("<key width=\"2\" key0=\"enter\"/>")
+        sb.append("<key width=\"1.1\" key0=\"ABC:switch_text\"/>")
+        for (i in icons.indices) sb.append("<key width=\"0.85\" key0=\"").append(icons[i]).append(":emoji_cat_").append(i).append("\"/>")
+        sb.append("<key width=\"1.25\" key0=\"enter\"/>")
         sb.append("</row></keyboard>")
         val kb = KeyboardData.load_string(sb.toString()) ?: return false
         emojiKeysActive = true
         keyboardView.setKeyboard(layoutManager.setSpecialLayout(kb))
         return true
+    }
+
+    /** Jumps to the first page of category [i]. */
+    private fun jumpEmojiCategory(i: Int) {
+        val (_, starts) = buildPages()
+        if (i !in starts.indices) return
+        emojiPage = starts[i]
+        showEmojiKeys()
     }
 
     // #41: Emoji search manager (uses suggestion bar for status display)
@@ -274,6 +310,7 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_NUMERIC -> {
+                emojiKeysActive = false
                 val resId = keyboard2.resources.getIdentifier("numeric", "raw", keyboard2.packageName)
                 val numpad = layoutManager.loadNumpad(resId)
                 if (numpad != null) {
@@ -626,11 +663,23 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_GREEKMATH -> {
+                emojiKeysActive = false
                 val greekmath = layoutManager.loadNumpad(R.xml.greekmath)
                 if (greekmath != null) {
                     keyboardView.setKeyboard(greekmath)
                 }
             }
+
+            KeyValue.Event.EMOJI_CAT_0 -> { if (emojiKeysActive) jumpEmojiCategory(0) }
+            KeyValue.Event.EMOJI_CAT_1 -> { if (emojiKeysActive) jumpEmojiCategory(1) }
+            KeyValue.Event.EMOJI_CAT_2 -> { if (emojiKeysActive) jumpEmojiCategory(2) }
+            KeyValue.Event.EMOJI_CAT_3 -> { if (emojiKeysActive) jumpEmojiCategory(3) }
+            KeyValue.Event.EMOJI_CAT_4 -> { if (emojiKeysActive) jumpEmojiCategory(4) }
+            KeyValue.Event.EMOJI_CAT_5 -> { if (emojiKeysActive) jumpEmojiCategory(5) }
+            KeyValue.Event.EMOJI_CAT_6 -> { if (emojiKeysActive) jumpEmojiCategory(6) }
+            KeyValue.Event.EMOJI_CAT_7 -> { if (emojiKeysActive) jumpEmojiCategory(7) }
+            KeyValue.Event.EMOJI_CAT_8 -> { if (emojiKeysActive) jumpEmojiCategory(8) }
+            KeyValue.Event.EMOJI_CAT_9 -> { if (emojiKeysActive) jumpEmojiCategory(9) }
 
             KeyValue.Event.CAPS_LOCK -> {
                 set_shift_state(true, true)

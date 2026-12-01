@@ -1166,6 +1166,22 @@ class InputCoordinator(
         // v1.33.8: Store caps lock state for ALL CAPS transformation in onSuggestionSelected
         wasShiftLockedAtSwipeStart = wasShiftLocked
 
+        // Learning from real use: the previous swipe's word counts if it is still there, unchanged.
+        try {
+            val prevWord = contextTracker.getLastAutoInsertedWord()
+            if (prevWord != null && ic != null) {
+                val before = ic.getTextBeforeCursor(prevWord.length + 3, 0)?.toString() ?: ""
+                SwipeEndCorrector.learnFromUse(context, prevWord, before)
+            } else {
+                SwipeEndCorrector.pendingEnd = null
+            }
+        } catch (e: Exception) { }
+        // Remember where this swipe ended, for the same check at the next swipe.
+        if (!swipePath.isNullOrEmpty()) {
+            val last = swipePath.last()
+            SwipeEndCorrector.pendingEnd = android.graphics.PointF(last.x, last.y)
+        }
+
         // Clear auto-inserted word tracking when new swipe starts
         contextTracker.clearLastAutoInsertedWord()
 

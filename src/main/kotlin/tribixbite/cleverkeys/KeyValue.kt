@@ -39,6 +39,8 @@ class KeyValue private constructor(
         SWITCH_VOICE_TYPING_CHOOSER,
         SWITCH_GIF,
         SWITCH_BACK_GIF,
+        EMOJI_CAT_0, EMOJI_CAT_1, EMOJI_CAT_2, EMOJI_CAT_3, EMOJI_CAT_4,
+        EMOJI_CAT_5, EMOJI_CAT_6, EMOJI_CAT_7, EMOJI_CAT_8, EMOJI_CAT_9,
     }
 
     /**
@@ -598,6 +600,16 @@ class KeyValue private constructor(
             "voice_typing_chooser" -> eventKey(0xE015, Event.SWITCH_VOICE_TYPING_CHOOSER, FLAG_SMALLER_FONT)
             "switch_gif" -> eventKey("GIF", Event.SWITCH_GIF, FLAG_SMALLER_FONT)
             "switch_back_gif" -> eventKey("ABC", Event.SWITCH_BACK_GIF, 0)
+            "emoji_cat_0" -> eventKey("?", Event.EMOJI_CAT_0, 0)
+            "emoji_cat_1" -> eventKey("?", Event.EMOJI_CAT_1, 0)
+            "emoji_cat_2" -> eventKey("?", Event.EMOJI_CAT_2, 0)
+            "emoji_cat_3" -> eventKey("?", Event.EMOJI_CAT_3, 0)
+            "emoji_cat_4" -> eventKey("?", Event.EMOJI_CAT_4, 0)
+            "emoji_cat_5" -> eventKey("?", Event.EMOJI_CAT_5, 0)
+            "emoji_cat_6" -> eventKey("?", Event.EMOJI_CAT_6, 0)
+            "emoji_cat_7" -> eventKey("?", Event.EMOJI_CAT_7, 0)
+            "emoji_cat_8" -> eventKey("?", Event.EMOJI_CAT_8, 0)
+            "emoji_cat_9" -> eventKey("?", Event.EMOJI_CAT_9, 0)
 
             /* Key events */
             "esc" -> keyeventKey("Esc", KeyEvent.KEYCODE_ESCAPE, FLAG_SMALLER_FONT)

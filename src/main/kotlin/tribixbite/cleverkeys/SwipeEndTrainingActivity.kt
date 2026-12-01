@@ -109,6 +109,16 @@ class SwipeEndTrainingActivity : Activity() {
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setBackspaceUndoPaste(this@SwipeEndTrainingActivity, on) }
         })
 
+        root.addView(TextView(this).apply { text = "Learning from what you type (no training needed)" })
+        root.addView(android.widget.RadioGroup(this).apply {
+            val labels = listOf("Off", "Learn until each letter has 60 swipes, then stop (default)", "Keep adapting (replace the oldest)")
+            labels.forEachIndexed { i, l ->
+                addView(android.widget.RadioButton(this@SwipeEndTrainingActivity).apply { text = l; id = 7000 + i })
+            }
+            check(7000 + SwipeEndCorrector.learnMode.coerceIn(0, 2))
+            setOnCheckedChangeListener { _, id -> SwipeEndCorrector.setLearnMode(this@SwipeEndTrainingActivity, id - 7000) }
+        })
+
         root.addView(Switch(this).apply {
             text = "Swipe trail fades from blue (start) to purple (end)"
             isChecked = SwipeEndCorrector.gradientTrail
@@ -245,6 +255,6 @@ class SwipeEndTrainingActivity : Activity() {
             "\nLast swipe: x %.0f px, y %.0f px from the key centre.".format(SwipeEndCorrector.lastOffsetX, SwipeEndCorrector.lastOffsetY)
         statusView.text = "Round $pass. Words left this round: ${queue.size}\n" +
             "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}\n" +
-            "Letters learned: ${SwipeEndCorrector.lettersLearned()} of 26 (needs 3 swipes each)" + extra
+            "Letters learned: ${SwipeEndCorrector.lettersLearned()} of 26 (needs 3 swipes each), full banks (60): ${SwipeEndCorrector.fullBanks()} of 26" + extra
     }
 }

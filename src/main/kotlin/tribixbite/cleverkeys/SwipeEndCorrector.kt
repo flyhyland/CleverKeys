@@ -27,7 +27,7 @@ object SwipeEndCorrector {
     private const val PREFS = "swipe_end_corrector"
     private const val KEY_SAMPLES = "samples_v3"
     private const val KEY_ENABLED = "enabled"
-    private const val MAX_SAMPLES = 1500
+    private const val MAX_SAMPLES = 2000
     private const val MAX_RECORD_DIST_PX = 220f
     private const val MIN_PER_LETTER = 3
     private const val MIN_SIGMA_PX = 30f
@@ -45,7 +45,7 @@ object SwipeEndCorrector {
     private const val COVER_STRENGTH = 1.2
     /** Penalty (log scale) when the swipe did not end inside the word's last key. */
     private const val END_BOX_PENALTY = 0.7
-    private const val FAST_LIMIT = 300
+    private const val FAST_LIMIT = 1500
     private const val FAST_SHAPE = 1.0
     private const val FAST_FREQ = 0.8
     /** Fast answer only when the best word beats the runner-up by this much (log scale, 0.7 = 2x). */
@@ -53,9 +53,9 @@ object SwipeEndCorrector {
     /** ...and its shape fits within this many tolerances. */
     private const val FAST_MAX_FIT = 1.3
     /** Hard cap on time spent scoring dictionary candidates per swipe (nanoseconds). */
-    private const val BUDGET_NS = 15_000_000L
+    private const val BUDGET_NS = 30_000_000L
     /** How many of the most common dictionary words per (first, last) letter pair are considered. */
-    private const val DICT_LIMIT = 200
+    private const val DICT_LIMIT = 1500
     /** Base score of a dictionary-only candidate relative to the model's best score. */
     private const val DICT_FLOOR = 0.7
     private const val MAX_HABIT_SHIFT_PX = 40f
@@ -94,6 +94,66 @@ object SwipeEndCorrector {
     fun setHighlightKeys(context: Context, on: Boolean) {
         highlightKeys = on
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("highlight_keys", on).apply()
+    }
+
+    // ---- Learning from real use -------------------------------------------------------------
+
+    /** 0 = off, 1 = stop learning a letter once its bank is full (default), 2 = keep adapting (replace the oldest). */
+    @Volatile @JvmField var learnMode: Int = 1
+    private const val BANK_SIZE = 60
+    /** End point of the latest swipe (view coordinates), kept until we know whether its word was kept. */
+    @Volatile @JvmField var pendingEnd: PointF? = null
+    private var learnedSinceSave = 0
+
+    fun setLearnMode(context: Context, mode: Int) {
+        learnMode = mode
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("learn_mode", mode).apply()
+    }
+
+    fun bankCount(letter: Char): Int = synchronized(this) { samples.count { it.letter == letter } }
+
+    /** How many letters have a full bank, for the status line. */
+    fun fullBanks(): Int = synchronized(this) { samples.groupBy { it.letter }.count { it.value.size >= BANK_SIZE } }
+
+    /**
+     * Called when the next swipe starts: if the previous swipe's word is still in the text box unchanged, it was kept,
+     * so note where the finger ended relative to the middle of the word's last key.
+     * Only swipes that ended INSIDE that key are used, so this can never teach a wrong-key habit.
+     */
+    @Synchronized
+    fun learnFromUse(context: Context, word: String, textBeforeCursor: String) {
+        val end = pendingEnd ?: return
+        pendingEnd = null
+        if (learnMode == 0 || word.length < 3) return
+        if (!textBeforeCursor.trimEnd().endsWith(word, ignoreCase = true)) return
+        val letter = word.last().lowercaseChar()
+        if (letter !in 'a'..'z') return
+        val keys = keyPositions ?: return
+        val t = keys[letter] ?: return
+        val a = keys['a']; val sKey = keys['s']; val q = keys['q']
+        if (a == null || sKey == null || q == null) return
+        val halfW = kotlin.math.abs(sKey.x - a.x) / 2f
+        val halfH = kotlin.math.abs(a.y - q.y) / 2f
+        val ox = end.x - t.x
+        val oy = end.y - t.y
+        if (kotlin.math.abs(ox) > halfW || kotlin.math.abs(oy) > halfH) return
+        val count = samples.count { it.letter == letter }
+        if (count >= BANK_SIZE) {
+            if (learnMode != 2) return
+            val idx = samples.indexOfFirst { it.letter == letter }
+            if (idx >= 0) samples.removeAt(idx)
+        }
+        samples.add(Sample(letter, ox, oy))
+        while (samples.size > MAX_SAMPLES) samples.removeAt(0)
+        rebuild()
+        learnedSinceSave++
+        if (learnedSinceSave >= 10) { learnedSinceSave = 0; save(context) }
+    }
+
+    /** Write any not-yet-saved learned swipes (called when the keyboard closes). */
+    @Synchronized
+    fun flush(context: Context) {
+        if (learnedSinceSave > 0) { learnedSinceSave = 0; save(context) }
     }
 
     /** The old (guessed) key centres, kept only to convert training data recorded by older builds. */
@@ -234,6 +294,7 @@ object SwipeEndCorrector {
             closeQuoteOnPaste = prefs.getBoolean("close_quote_paste", true)
             backspaceUndoPaste = prefs.getBoolean("backspace_undo_paste", true)
             showDebug = prefs.getBoolean("swipe_debug", false)
+            learnMode = prefs.getInt("learn_mode", 1)
             gradientTrail = prefs.getBoolean("gradient_trail", true)
             highlightKeys = prefs.getBoolean("highlight_keys", true)
             fastMode = prefs.getBoolean("fast_mode", true)

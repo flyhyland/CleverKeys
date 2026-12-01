@@ -1306,6 +1306,28 @@ class SuggestionHandler(
                     mergedWords
                 }
 
+                // Spelling fix: if what is typed isn't a word, put the likely correction first (the same one
+                // autocorrect would make at the space), so it shows while you type, like on other keyboards.
+                var shownWords: List<String> = transformedWords
+                var shownScores: List<Int> = mergedScores
+                try {
+                    val wp = predictionCoordinator.getWordPredictor()
+                    if (wp != null && partial.length >= 3 && !wp.isInDictionary(partial) &&
+                        !(predictionCoordinator.getDictionaryManager()?.isUserWord(partial) ?: false)) {
+                        val fix = wp.autoCorrect(partial)
+                        if (fix.isNotEmpty() && !fix.equals(partial, ignoreCase = true) &&
+                            shownWords.none { it.equals(fix, ignoreCase = true) }) {
+                            val fixShown = if (shouldCapitalize) fix.replaceFirstChar {
+                                if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString()
+                            } else fix
+                            shownWords = listOf(fixShown) + shownWords
+                            shownScores = listOf((mergedScores.firstOrNull() ?: 1000) + 1) + mergedScores
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Spelling suggestion failed", e)
+                }
+
                 // #42: Add exact typed word option if enabled and word is not in predictions
                 // This allows users to tap the exact typed word to add it to dictionary
                 val finalWords: List<String>
@@ -1320,23 +1342,23 @@ class SuggestionHandler(
                         partial
                     }
                     val exactLower = exactTyped.lowercase()
-                    val alreadyInPredictions = transformedWords.any { it.lowercase() == exactLower }
+                    val alreadyInPredictions = shownWords.any { it.lowercase() == exactLower }
                     val isUserWord = predictionCoordinator.getDictionaryManager()?.isUserWord(exactTyped) ?: false
                     val isInDictionary = predictionCoordinator.getWordPredictor()?.isInDictionary(exactTyped) ?: true
 
                     if (!alreadyInPredictions && !isUserWord && !isInDictionary) {
                         // Add exact typed word at the end with exact_add: prefix
                         // Using end position so it doesn't displace the best prediction
-                        finalWords = transformedWords + "exact_add:$exactTyped"
-                        finalScores = mergedScores + 0  // Low score since it's at the end
+                        finalWords = shownWords + "exact_add:$exactTyped"
+                        finalScores = shownScores + 0  // Low score since it's at the end
                         Log.d(TAG, "EXACT ADD: Added '$exactTyped' as tap-to-add option")
                     } else {
-                        finalWords = transformedWords
-                        finalScores = mergedScores
+                        finalWords = shownWords
+                        finalScores = shownScores
                     }
                 } else {
-                    finalWords = transformedWords
-                    finalScores = mergedScores
+                    finalWords = shownWords
+                    finalScores = shownScores
                 }
 
                 // Post result to UI thread

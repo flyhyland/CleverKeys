@@ -1078,10 +1078,12 @@ class Keyboard2View @JvmOverloads constructor(
                     _startShown = false
                     invalidate()
                     // The suggestions take over; if no swipe came of it, tidy the letter away.
-                    postDelayed({ SwipeEndCorrector.onStartKey?.invoke(null) }, 700)
+                    removeCallbacks(_clearStartHint)
+                    postDelayed(_clearStartHint, 700)
                 }
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                removeCallbacks(_clearStartHint) // a late "clear" from the last swipe must not wipe this one's hint
                 if (SwipeEndCorrector.lastTrail != null) { SwipeEndCorrector.lastTrail = null; invalidate() }
                 if (SwipeEndCorrector.showDebug && SwipeEndCorrector.debugText.isNotEmpty()) { SwipeEndCorrector.debugText = ""; invalidate() }
                 val p = event.actionIndex
@@ -1174,6 +1176,7 @@ class Keyboard2View @JvmOverloads constructor(
     }
 
     private var _startShown = false
+    private val _clearStartHint = Runnable { SwipeEndCorrector.onStartKey?.invoke(null) }
     private var _shownText = ""
     private var _downX = 0f
     private var _downY = 0f
