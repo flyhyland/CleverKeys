@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -98,6 +99,22 @@ object SuggestionBarInitializer {
         topPane.addView(scrollView)
 
         // Add topPane to container (keyboard view added by caller)
+        // Debug strip: above the suggestion bar, only visible while "swipe debug" is on (fixed height so nothing jumps).
+        val debugStrip = TextView(context)
+        debugStrip.setBackgroundColor(0xEE101010.toInt())
+        debugStrip.setTextColor(0xFFB7F5B7.toInt())
+        debugStrip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+        debugStrip.typeface = android.graphics.Typeface.MONOSPACE
+        debugStrip.setLines(9)
+        debugStrip.setPadding(
+            TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, context.resources.displayMetrics).toInt(), 0, 0, 0)
+        debugStrip.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        debugStrip.visibility = if (SwipeEndCorrector.showDebug) View.VISIBLE else View.GONE
+        SwipeEndCorrector.debugView = debugStrip
+        inputViewContainer.addView(debugStrip)
+        SwipeEndCorrector.refreshDebugView()
+
         inputViewContainer.addView(topPane)
 
         return InitializationResult(

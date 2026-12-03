@@ -168,6 +168,9 @@ class KeyboardData private constructor(
         return _key_pos!!
     }
 
+    /** A copy of this layout with different rows (used by [AdaptiveLayout]). */
+    fun withRows(newRows: List<Row>): KeyboardData = KeyboardData(this, newRows)
+
     /** Copies the fields of a keyboard, with rows changed. */
     private constructor(src: KeyboardData, rows: List<Row>) : this(
         rows,

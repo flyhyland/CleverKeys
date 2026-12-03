@@ -60,9 +60,11 @@ object SwipeEndCorrector {
     private const val DICT_FLOOR = 0.7
     private const val MAX_HABIT_SHIFT_PX = 40f
     private const val MAX_RESULTS = 10
+    /** A swipe at least this many key widths long counts as a long swipe. */
+    private const val LONG_SWIPE_KEYS = 8f
 
     /** One training swipe: aimed letter and end point relative to that key's centre. */
-    private class Sample(val letter: Char, val ox: Float, val oy: Float)
+    private class Sample(val letter: Char, val ox: Float, val oy: Float, val learned: Boolean = false)
 
     /** Learned end-point habit for one letter. */
     private class Profile(val mx: Float, val my: Float, val n: Int)
@@ -87,6 +89,12 @@ object SwipeEndCorrector {
     /** Swipe trail fades from blue (start) to purple (end) so crossings can be read; keys under the finger light up. */
     @Volatile @JvmField var gradientTrail: Boolean = true
     @Volatile @JvmField var highlightKeys: Boolean = true
+    /** Long swipes: a word ending on the key right next to where the finger lifted is still allowed (softly). */
+    @Volatile @JvmField var longSwipeLenient: Boolean = true
+    fun setLongSwipeLenient(context: Context, on: Boolean) {
+        longSwipeLenient = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("long_swipe_lenient", on).apply()
+    }
     fun setGradientTrail(context: Context, on: Boolean) {
         gradientTrail = on
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("gradient_trail", on).apply()
@@ -143,7 +151,7 @@ object SwipeEndCorrector {
             val idx = samples.indexOfFirst { it.letter == letter }
             if (idx >= 0) samples.removeAt(idx)
         }
-        samples.add(Sample(letter, ox, oy))
+        samples.add(Sample(letter, ox, oy, true))
         while (samples.size > MAX_SAMPLES) samples.removeAt(0)
         rebuild()
         learnedSinceSave++
@@ -219,11 +227,27 @@ object SwipeEndCorrector {
     private val dbgBuf = StringBuilder()
     private fun dbgReset() { if (showDebug) dbgBuf.setLength(0) }
     private fun dbg(line: String) { if (showDebug) { dbgBuf.append(line).append('\n') } }
-    private fun dbgPublish() { if (showDebug) { debugText = dbgBuf.toString(); onTrail?.invoke() } }
+    private fun dbgPublish() { if (showDebug) { debugText = dbgBuf.toString(); onTrail?.invoke(); refreshDebugView() } }
+
+    /** The strip above the keyboard where the debug text is shown (created with the suggestion bar). */
+    @Volatile @JvmField var debugView: android.widget.TextView? = null
+
+    fun refreshDebugView() {
+        val v = debugView ?: return
+        v.post {
+            if (showDebug) {
+                v.visibility = android.view.View.VISIBLE
+                v.text = debugText.ifEmpty { "swipe debug on (build $BUILD_TAG) - swipe a word" }
+            } else {
+                v.visibility = android.view.View.GONE
+            }
+        }
+    }
 
     fun setShowDebug(context: Context, on: Boolean) {
         showDebug = on
         if (!on) { debugText = ""; onTrail?.invoke() }
+        refreshDebugView()
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean("swipe_debug", on).apply()
     }
@@ -296,13 +320,15 @@ object SwipeEndCorrector {
             showDebug = prefs.getBoolean("swipe_debug", false)
             learnMode = prefs.getInt("learn_mode", 1)
             gradientTrail = prefs.getBoolean("gradient_trail", true)
+            longSwipeLenient = prefs.getBoolean("long_swipe_lenient", true)
             highlightKeys = prefs.getBoolean("highlight_keys", true)
             fastMode = prefs.getBoolean("fast_mode", true)
+            refreshDebugView()
             val json = prefs.getString(KEY_SAMPLES, null) ?: return
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
                 val a = arr.getJSONArray(i)
-                samples.add(Sample(a.getString(0)[0], a.getDouble(1).toFloat(), a.getDouble(2).toFloat()))
+                samples.add(Sample(a.getString(0)[0], a.getDouble(1).toFloat(), a.getDouble(2).toFloat(), a.optInt(3, 0) == 1))
             }
             rebuild()
         } catch (e: Exception) {
@@ -311,8 +337,27 @@ object SwipeEndCorrector {
         }
     }
 
+    /** One saved swipe as JSON: [letter, x offset, y offset] plus a trailing 1 if it was learned from real use. */
+    private fun sampleJson(s: Sample): JSONArray {
+        val a = JSONArray().put(s.letter.toString()).put(s.ox.toDouble()).put(s.oy.toDouble())
+        if (s.learned) a.put(1)
+        return a
+    }
+
     @Synchronized
     fun count(): Int = samples.size
+
+    /** Swipes learned from real typing (as opposed to deliberate training swipes). */
+    @Synchronized
+    fun learnedCount(): Int = samples.count { it.learned }
+
+    /** Deletes only the learned swipes ([learned] = true) or only the deliberately trained ones (false). */
+    @Synchronized
+    fun clearKind(context: Context, learned: Boolean) {
+        samples.removeAll { it.learned == learned }
+        rebuild()
+        save(context)
+    }
 
     /** Number of distinct letters with enough samples to be used. */
     @Synchronized
@@ -370,7 +415,7 @@ object SwipeEndCorrector {
         root.put("format", "cleverkeys-swipe-training")
         root.put("version", 2)
         val arr = JSONArray()
-        for (s in samples) arr.put(JSONArray().put(s.letter.toString()).put(s.ox.toDouble()).put(s.oy.toDouble()))
+        for (s in samples) arr.put(sampleJson(s))
         root.put("samples", arr)
         return root.toString()
     }
@@ -388,7 +433,7 @@ object SwipeEndCorrector {
                 val a = arr.getJSONArray(i)
                 val c = a.getString(0).firstOrNull() ?: continue
                 if (c !in 'a'..'z') continue
-                samples.add(Sample(c, a.getDouble(1).toFloat(), a.getDouble(2).toFloat()))
+                samples.add(Sample(c, a.getDouble(1).toFloat(), a.getDouble(2).toFloat(), a.optInt(3, 0) == 1))
                 added++
             }
             while (samples.size > MAX_SAMPLES) samples.removeAt(0)
@@ -402,9 +447,7 @@ object SwipeEndCorrector {
 
     private fun save(context: Context) {
         val arr = JSONArray()
-        for (s in samples) {
-            arr.put(JSONArray().put(s.letter.toString()).put(s.ox.toDouble()).put(s.oy.toDouble()))
-        }
+        for (s in samples) arr.put(sampleJson(s))
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_SAMPLES, arr.toString()).apply()
     }
@@ -562,7 +605,7 @@ object SwipeEndCorrector {
     }
 
     /** The one or two keys nearest where the swipe ended (allowing for this user's end habit). */
-    private fun endLettersFor(end: PointF, keys: Map<Char, PointF>, keyW: Float): List<Char> {
+    private fun endLettersFor(end: PointF, keys: Map<Char, PointF>, keyW: Float, long: Boolean = false): List<Char> {
         val letters = keys.entries.filter { it.key in 'a'..'z' }
         if (letters.isEmpty()) return emptyList()
         val keyH = keyHeight(keys, keyW)
@@ -588,6 +631,13 @@ object SwipeEndCorrector {
             if (c in out) continue
             if (hypot(end.x - (pos.x + prof.mx), end.y - (pos.y + prof.my)) <= 0.30f * keyW) { out.add(c); why.append("$c=habit ") }
         }
+        // 4) Long swipe that ended inside a key: the keys directly left and right of it are allowed too
+        //    (scored with a penalty below), because long paths prove the word well and lifting a key early/late is common.
+        if (long && endedInside) {
+            val inKey = letters.first { it.key == out.first() }.value
+            letters.filter { it.key !in out && abs(it.value.y - inKey.y) < keyH * 0.5f && abs(it.value.x - inKey.x) < keyW * 1.5f }
+                .sortedBy { abs(it.value.x - end.x) }.forEach { out.add(it.key); why.append("${it.key}=long-neighbour ") }
+        }
         if (out.isNotEmpty()) {
             val r = out.take(3)
             dbg("end(${end.x.toInt()},${end.y.toInt()}) -> ${r.joinToString("")}  [$why]")
@@ -606,6 +656,22 @@ object SwipeEndCorrector {
         val letter = w.lastOrNull { it.lowercaseChar() in 'a'..'z' }?.lowercaseChar() ?: return 0.0
         val c = keys[letter] ?: return 0.0
         return if (abs(end.x - c.x) <= keyW * 0.5f && abs(end.y - c.y) <= keyH * 0.5f) 0.0 else -END_BOX_PENALTY
+    }
+
+    /** True if this is a long swipe and the word ends on a key beside (same row) the one the finger lifted on. */
+    private fun softEnd(w: String, end: PointF, keys: Map<Char, PointF>, keyW: Float, keyH: Float, long: Boolean): Boolean {
+        if (!long) return false
+        val letter = w.lastOrNull { it.lowercaseChar() in 'a'..'z' }?.lowercaseChar() ?: return false
+        val c = keys[letter] ?: return false
+        return abs(end.y - c.y) < keyH * 0.5f && abs(end.x - c.x) <= keyW * 1.5f
+    }
+
+    private fun trailLength(input: SwipeInput): Float {
+        var t = 0f
+        for (k in 0 until input.coordinates.size - 1) {
+            t += hypot(input.coordinates[k + 1].x - input.coordinates[k].x, input.coordinates[k + 1].y - input.coordinates[k].y)
+        }
+        return t
     }
 
     private fun keyHeight(keys: Map<Char, PointF>, keyW: Float): Float {
@@ -681,7 +747,9 @@ object SwipeEndCorrector {
         if (firsts.isEmpty()) { dbgPublish(); return null }
 
         val end = input.coordinates[n - 1]
-        val endLetters = endLettersFor(end, keys, keyW)
+        val long = longSwipeLenient && trailLen >= LONG_SWIPE_KEYS * keyW
+        if (long) dbg("long swipe: neighbour end keys allowed")
+        val endLetters = endLettersFor(end, keys, keyW, long)
         if (endLetters.isEmpty()) { dbgPublish(); return null }
         val keyH = keyHeight(keys, keyW)
 
@@ -711,6 +779,7 @@ object SwipeEndCorrector {
                     val dy = (end.y - (centre.y + prof.my)) / sigma
                     z = dx * dx + dy * dy
                 }
+                if (softEnd(w, end, keys, keyW, keyH, long)) z = min(z, 2.0f)
                 val cover = coverage(pts, trail, tau)
                 val lg = -FAST_SHAPE * r * r - COVER_STRENGTH * cover - STRENGTH * z +
                     lengthLog(pl, trailLen) + endBoxLog(w, end, keys, keyW, keyH) + FAST_FREQ * Math.log(0.05 + freq.coerceIn(0f, 1f).toDouble())
@@ -863,7 +932,8 @@ object SwipeEndCorrector {
 
         // The key(s) the swipe ended on decide the last letter, the same way: model words that
         // end elsewhere are dropped (the dictionary supplies words for the right ending).
-        val endLetters = endLettersFor(end, keys, keyW)
+        val long = longSwipeLenient && trailLength(input) >= LONG_SWIPE_KEYS * keyW
+        val endLetters = endLettersFor(end, keys, keyW, long)
         val keyH = keyHeight(keys, keyW)
         if (lookup != null && endLetters.isNotEmpty()) {
             val keep = w0.indices.filter {
@@ -942,7 +1012,7 @@ object SwipeEndCorrector {
                 val letter = w.lastOrNull { it.lowercaseChar() in 'a'..'z' }?.lowercaseChar()
                 val centre = if (letter != null) keys[letter] else null
                 val prof = if (letter != null) profiles[letter] else null
-                val z = if (centre != null && prof != null) {
+                var z = if (centre != null && prof != null) {
                     val ex = centre.x + prof.mx
                     val ey = centre.y + prof.my
                     val dx = (end.x - ex) / sigma
@@ -951,6 +1021,7 @@ object SwipeEndCorrector {
                 } else {
                     2.0f // no information about this letter: treated as an average-quality fit
                 }
+                if (softEnd(w, end, keys, keyW, keyH, long)) z = min(z, 2.0f)
                 factor *= exp(-STRENGTH * z)
             }
 

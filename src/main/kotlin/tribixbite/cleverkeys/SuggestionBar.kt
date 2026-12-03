@@ -123,11 +123,11 @@ class SuggestionBar : LinearLayout {
         val cell = max(dpToPx(ctx, 40), total / 5)
         val iconColor = theme?.labelColor?.takeIf { it != 0 } ?: Color.WHITE
         val items = listOf<Pair<Int, KeyValue.Event?>>(
-            Pair(0, KeyValue.Event.SWITCH_EMOJI),
-            Pair(4, null), // one-tap paste
-            Pair(1, KeyValue.Event.SWITCH_CLIPBOARD),
             Pair(2, KeyValue.Event.CHANGE_METHOD_PICKER),
-            Pair(3, KeyValue.Event.CONFIG)
+            Pair(3, KeyValue.Event.CONFIG),
+            Pair(0, KeyValue.Event.SWITCH_EMOJI),
+            Pair(1, KeyValue.Event.SWITCH_CLIPBOARD),
+            Pair(4, null) // one-tap paste
         )
         for ((kind, event) in items) {
             val v = ToolbarIconView(ctx, kind, iconColor)
@@ -397,9 +397,18 @@ class SuggestionBar : LinearLayout {
                     }
                     // The word I originally typed: softly highlighted so it is easy to find
                     else if (isStartKey) {
+                        // A pill: dark fill, blue outline, big white text, so it stands out in the bar.
                         typeface = Typeface.DEFAULT_BOLD
-                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize * 1.25f)
-                        setTextColor(theme?.activatedColor?.takeIf { it != 0 } ?: Color.CYAN)
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize * 1.4f)
+                        setTextColor(Color.WHITE)
+                        gravity = Gravity.CENTER
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            setColor(0xF21E1E1E.toInt())
+                            setStroke(dpToPx(context, 2), 0xFF4285F4.toInt())
+                            cornerRadius = dpToPx(context, 40).toFloat()
+                        }
+                        (layoutParams as? ViewGroup.MarginLayoutParams)?.setMargins(
+                            dpToPx(context, 4), dpToPx(context, 4), dpToPx(context, 8), dpToPx(context, 4))
                     }
                     else if (isUndoOrig) {
                         typeface = Typeface.DEFAULT_BOLD
@@ -1102,10 +1111,9 @@ class ToolbarIconView(context: Context, private val kind: Int, iconColor: Int) :
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
-        val r = min(width, height) * 0.42f
-        canvas.drawCircle(cx, cy, r, fill)
-        val u = r * 0.55f
-        line.strokeWidth = max(2f, u * 0.16f)
+        // No circle behind the symbol any more; the symbol itself is drawn about 1.7x its old size.
+        val u = min(width, height) * 0.393f
+        line.strokeWidth = max(2f, u * 0.14f)
         when (kind) {
             0 -> { // smiley
                 canvas.drawCircle(cx, cy, u, line)

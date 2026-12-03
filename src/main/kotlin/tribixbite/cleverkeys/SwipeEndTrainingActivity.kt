@@ -125,6 +125,98 @@ class SwipeEndTrainingActivity : Activity() {
             setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setGradientTrail(this@SwipeEndTrainingActivity, on) }
         })
 
+        root.addView(TextView(this).apply {
+            text = "\nMY KEYBOARD SHAPE"
+            textSize = 16f
+        })
+        val layoutStatus = TextView(this)
+        fun refreshLayoutStatus() {
+            layoutStatus.text = "Letters with enough taps: ${AdaptiveLayout.lettersReady()} of 26 " +
+                "(needs ${AdaptiveLayout.MIN_TAPS} each). Taps saved: ${AdaptiveLayout.totalTaps()}." +
+                (if (AdaptiveLayout.hasSnapshot()) "\nA layout has been built." else "\nNo layout built yet.")
+        }
+        refreshLayoutStatus()
+        root.addView(layoutStatus)
+        root.addView(Switch(this).apply {
+            text = "Learn where I press the letter keys"
+            isChecked = AdaptiveLayout.learnTaps
+            setOnCheckedChangeListener { _, on -> AdaptiveLayout.setLearnTaps(this@SwipeEndTrainingActivity, on) }
+        })
+        root.addView(Button(this).apply {
+            text = "Build my layout from my taps"
+            setOnClickListener {
+                val msg = AdaptiveLayout.buildSnapshot(this@SwipeEndTrainingActivity) ?: "Not enough taps yet."
+                refreshLayoutStatus()
+                android.app.AlertDialog.Builder(this@SwipeEndTrainingActivity)
+                    .setTitle("My layout").setMessage(msg).setPositiveButton("OK", null).show()
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Export my layout and taps (share / save)"
+            setOnClickListener {
+                val json = AdaptiveLayout.exportJson()
+                if (json == null) {
+                    Toast.makeText(this@SwipeEndTrainingActivity, "Nothing saved yet", Toast.LENGTH_SHORT).show()
+                } else {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "My keyboard layout")
+                        putExtra(android.content.Intent.EXTRA_TEXT, json)
+                    }
+                    startActivity(android.content.Intent.createChooser(send, "Export my keyboard layout"))
+                }
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Copy my layout and taps to clipboard"
+            setOnClickListener {
+                val json = AdaptiveLayout.exportJson()
+                if (json == null) {
+                    Toast.makeText(this@SwipeEndTrainingActivity, "Nothing saved yet", Toast.LENGTH_SHORT).show()
+                } else {
+                    val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("keyboard layout", json))
+                    Toast.makeText(this@SwipeEndTrainingActivity, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Import my layout and taps from clipboard (replaces what's saved)"
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@SwipeEndTrainingActivity)?.toString() ?: ""
+                val n = AdaptiveLayout.importJson(this@SwipeEndTrainingActivity, t)
+                refreshLayoutStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity,
+                    if (n < 0) "Clipboard doesn't hold an exported layout" else "Restored ($n letters in the layout)", Toast.LENGTH_SHORT).show()
+            }
+        })
+        root.addView(Switch(this).apply {
+            text = "Use my layout (switch back any time)"
+            isChecked = AdaptiveLayout.useLayout
+            setOnCheckedChangeListener { _, on ->
+                if (on && !AdaptiveLayout.hasSnapshot()) {
+                    isChecked = false
+                    Toast.makeText(this@SwipeEndTrainingActivity, "Build a layout first", Toast.LENGTH_SHORT).show()
+                } else AdaptiveLayout.setUseLayout(this@SwipeEndTrainingActivity, on)
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Delete my tap data and layout"
+            setOnClickListener {
+                AdaptiveLayout.clearSnapshot(this@SwipeEndTrainingActivity)
+                AdaptiveLayout.clearTaps(this@SwipeEndTrainingActivity)
+                refreshLayoutStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity, "Deleted", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        root.addView(Switch(this).apply {
+            text = "Long swipes: allow a word ending on the key next to where I lifted"
+            isChecked = SwipeEndCorrector.longSwipeLenient
+            setOnCheckedChangeListener { _, on -> SwipeEndCorrector.setLongSwipeLenient(this@SwipeEndTrainingActivity, on) }
+        })
+
         root.addView(Switch(this).apply {
             text = "Show swipe debug on the keyboard (for finding why a word was picked)"
             isChecked = SwipeEndCorrector.showDebug
@@ -198,6 +290,25 @@ class SwipeEndTrainingActivity : Activity() {
             }
         })
 
+        root.addView(Button(this).apply {
+            text = "Delete only the swipes it learned from my typing"
+            setOnClickListener {
+                SwipeEndCorrector.clearKind(this@SwipeEndTrainingActivity, true)
+                updateStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity, "Learned swipes deleted", Toast.LENGTH_SHORT).show()
+            }
+        })
+
+        root.addView(Button(this).apply {
+            text = "Delete only my deliberate training swipes"
+            setOnClickListener {
+                SwipeEndCorrector.clearKind(this@SwipeEndTrainingActivity, false)
+                savedThisSession = 0
+                updateStatus()
+                Toast.makeText(this@SwipeEndTrainingActivity, "Training swipes deleted", Toast.LENGTH_SHORT).show()
+            }
+        })
+
         val scroll = android.widget.ScrollView(this).apply {
             isFillViewport = true
             addView(root)
@@ -254,7 +365,7 @@ class SwipeEndTrainingActivity : Activity() {
             "\nTypical miss from the key centre: %.0f px (scatter %.0f px).".format(st[0], st[1]) +
             "\nLast swipe: x %.0f px, y %.0f px from the key centre.".format(SwipeEndCorrector.lastOffsetX, SwipeEndCorrector.lastOffsetY)
         statusView.text = "Round $pass. Words left this round: ${queue.size}\n" +
-            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()}\n" +
+            "Saved this session: $savedThisSession. Total saved: ${SwipeEndCorrector.count()} (trained ${SwipeEndCorrector.count() - SwipeEndCorrector.learnedCount()}, learned ${SwipeEndCorrector.learnedCount()})\n" +
             "Letters learned: ${SwipeEndCorrector.lettersLearned()} of 26 (needs 3 swipes each), full banks (60): ${SwipeEndCorrector.fullBanks()} of 26" + extra
     }
 }

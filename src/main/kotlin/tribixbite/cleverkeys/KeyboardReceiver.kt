@@ -121,6 +121,13 @@ class KeyboardReceiver(
         return result
     }
 
+    /** Shown in the flags "recently used" row until you have used some: CA, US, UK, AU, NZ, Anguilla, crossed, white, black, pirate. */
+    private val FLAG_DEFAULTS = listOf(
+        "\uD83C\uDDE8\uD83C\uDDE6", "\uD83C\uDDFA\uD83C\uDDF8", "\uD83C\uDDEC\uD83C\uDDE7",
+        "\uD83C\uDDE6\uD83C\uDDFA", "\uD83C\uDDF3\uD83C\uDDFF", "\uD83C\uDDE6\uD83C\uDDEE",
+        "\uD83C\uDF8C", "\uD83C\uDFF3\uFE0F", "\uD83C\uDFF4", "\uD83C\uDFF4\u200D\u2620\uFE0F"
+    )
+
     /** Pages for all categories (top row = your most used in that category) and where each category starts. */
     private fun buildPages(): Pair<List<List<String>>, IntArray> {
         val cats = buildCategoryItems()
@@ -128,7 +135,7 @@ class KeyboardReceiver(
         val starts = IntArray(cats.size)
         for ((c, items) in cats.withIndex()) {
             starts[c] = pages.size
-            val top = EmojiUsage.topOf(items, 10)
+            val top = EmojiUsage.topOf(items, 10, if (c == 8) FLAG_DEFAULTS else emptyList())
             val rest = items.filter { it !in top }
             if (rest.isEmpty()) { pages.add(top); continue }
             var i = 0
@@ -144,20 +151,30 @@ class KeyboardReceiver(
     private fun showEmojiKeys(): Boolean {
         EmojiUsage.init(context)
         EmojiUsage.activeCheck = { emojiKeysActive }
-        val (pages, _) = buildPages()
+        val (pages, starts) = buildPages()
         if (pages.isEmpty()) return false
         emojiPage = ((emojiPage % pages.size) + pages.size) % pages.size
         val items = pages[emojiPage]
+        // Page numbers count inside the current category: "‹2" goes back to its page 2, "4›" on to its page 4.
+        val cat = starts.indexOfLast { it <= emojiPage }.coerceAtLeast(0)
+        val catStart = starts[cat]
+        val catEnd = if (cat + 1 < starts.size) starts[cat + 1] else pages.size
+        val catCount = maxOf(1, catEnd - catStart)
+        val n = emojiPage - catStart
+        val prevNum = (n - 1 + catCount) % catCount + 1
+        val nextNum = (n + 1) % catCount + 1
         val sb = StringBuilder()
         sb.append("<keyboard bottom_row=\"false\" locale_extra_keys=\"false\" embedded_number_row=\"false\">")
         var idx = 0
+        // A small gap above each of the three sections (the keyboard view writes their names in the gaps):
+        // row 0 = recently used, rows 1-3 = emojis, last row = categories.
         // Rows of 10, 10, 10, then 6 between the back/forward keys and backspace (36 per page).
         for (r in 0 until 4) {
             val count = if (r == 3) 6 else 10
-            sb.append(if (r == 0) "<row height=\"0.88\">" else "<row>")
+            sb.append(when (r) { 0 -> "<row height=\"0.88\" shift=\"0.2\">"; 1 -> "<row shift=\"0.2\">"; else -> "<row>" })
             if (r == 3) {
-                sb.append("<key width=\"1\" key0=\"‹:switch_backward\"/>")
-                sb.append("<key width=\"1\" key0=\"›:switch_forward\"/>")
+                sb.append("<key width=\"1\" key0=\"\u2039").append(prevNum).append(":switch_backward\"/>")
+                sb.append("<key width=\"1\" key0=\"").append(nextNum).append("\u203A:switch_forward\"/>")
             }
             for (c in 0 until count) {
                 if (idx < items.size) sb.append("<key key0=\"").append(items[idx]).append("\"/>")
@@ -169,15 +186,29 @@ class KeyboardReceiver(
         // Bottom row: ABC, one jump key per category, enter.
         val icons = listOf("\uD83D\uDE00", "\uD83D\uDC4B", "\uD83D\uDC36", "\uD83C\uDF54", "\u2708\uFE0F",
             "\u26BD", "\uD83D\uDCA1", "\uD83D\uDD23", "\uD83C\uDFF3\uFE0F")
-        sb.append("<row>")
+        sb.append("<row shift=\"0.2\">")
         sb.append("<key width=\"1.1\" key0=\"ABC:switch_text\"/>")
         for (i in icons.indices) sb.append("<key width=\"0.85\" key0=\"").append(icons[i]).append(":emoji_cat_").append(i).append("\"/>")
         sb.append("<key width=\"1.25\" key0=\"enter\"/>")
         sb.append("</row></keyboard>")
         val kb = KeyboardData.load_string(sb.toString()) ?: return false
         emojiKeysActive = true
+        clipKeysActive = false
         keyboardView.setKeyboard(layoutManager.setSpecialLayout(kb))
         return true
+    }
+
+    /** Moves [delta] pages inside the current emoji category (wraps round). */
+    private fun stepEmojiPage(delta: Int) {
+        val (pages, starts) = buildPages()
+        if (pages.isEmpty()) return
+        val cur = ((emojiPage % pages.size) + pages.size) % pages.size
+        val cat = starts.indexOfLast { it <= cur }.coerceAtLeast(0)
+        val catStart = starts[cat]
+        val catEnd = if (cat + 1 < starts.size) starts[cat + 1] else pages.size
+        val count = maxOf(1, catEnd - catStart)
+        emojiPage = catStart + (((cur - catStart) + delta) % count + count) % count
+        showEmojiKeys()
     }
 
     /** Jumps to the first page of category [i]. */
@@ -186,6 +217,97 @@ class KeyboardReceiver(
         if (i !in starts.indices) return
         emojiPage = starts[i]
         showEmojiKeys()
+    }
+
+    // ---- Clipboard on the keyboard's own keys (like the emoji keys) ----
+    private var clipKeysActive: Boolean = false
+    private var clipPage: Int = 0
+    private var clipSkipKeys: Boolean = false
+    private val clipOnPage = ArrayList<ClipboardEntry>()
+
+    private fun clipLabel(e: ClipboardEntry, pinned: Boolean): String {
+        var t = if (e.isMedia) {
+            when {
+                e.isImage -> "\uD83D\uDDBC Image"
+                e.isVideo -> "\uD83C\uDF9E Video"
+                e.isPdf -> "\uD83D\uDCC4 PDF"
+                else -> "\uD83D\uDCCE File"
+            }
+        } else e.content.replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty()) t = "(blank)"
+        if (t.length > 20) t = t.substring(0, 19).trimEnd() + "\u2026"
+        if (pinned) t = "\uD83D\uDCCC " + t
+        // A colon would end the label in the key definition, so a look-alike is used.
+        return t.replace(':', '\u2236')
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    }
+
+    /** Shows clipboard history on the keyboard's own keys: tap a clip to paste it. Returns false if it can't. */
+    private fun showClipboardKeys(): Boolean {
+        val svc = try { ClipboardHistoryService.get_service(context) } catch (e: Exception) { null } ?: return false
+        val pinned = try { svc.getPinnedEntries() } catch (e: Exception) { emptyList() }
+        val history = try { svc.clearExpiredAndGetHistory() } catch (e: Exception) { emptyList() }
+        val pinnedSet = HashSet<String>()
+        val all = ArrayList<ClipboardEntry>()
+        for (e in pinned) { pinnedSet.add(e.content); all.add(e) }
+        for (e in history) if (e.content !in pinnedSet) all.add(e)
+
+        val perPage = 8
+        val pageCount = maxOf(1, (all.size + perPage - 1) / perPage)
+        clipPage = ((clipPage % pageCount) + pageCount) % pageCount
+        val prevNum = (clipPage - 1 + pageCount) % pageCount + 1
+        val nextNum = (clipPage + 1) % pageCount + 1
+
+        clipOnPage.clear()
+        for (i in clipPage * perPage until minOf(all.size, clipPage * perPage + perPage)) clipOnPage.add(all[i])
+
+        val sb = StringBuilder()
+        sb.append("<keyboard bottom_row=\"false\" locale_extra_keys=\"false\" embedded_number_row=\"false\">")
+        if (clipOnPage.isEmpty()) {
+            sb.append("<row height=\"0.88\"><key width=\"10\" key0=\"Nothing copied yet:clip_more\"/></row>")
+            sb.append("<row><key width=\"10\" key0=\"Copy some text and it will show up here:clip_more\"/></row>")
+        } else {
+            for (r in 0 until 4) {
+                val first = r * 2
+                if (first >= clipOnPage.size) break
+                sb.append(if (r == 0) "<row height=\"0.88\">" else "<row>")
+                for (j in 0 until 2) {
+                    val i = first + j
+                    if (i >= clipOnPage.size) break
+                    val e = clipOnPage[i]
+                    sb.append("<key width=\"5\" key0=\"").append(clipLabel(e, e.content in pinnedSet)).append(":clip_").append(i).append("\"/>")
+                }
+                sb.append("</row>")
+            }
+        }
+        sb.append("<row>")
+        sb.append("<key width=\"1.5\" key0=\"ABC:switch_text\"/>")
+        sb.append("<key width=\"1.5\" key0=\"\u2039").append(prevNum).append(":switch_backward\"/>")
+        sb.append("<key width=\"1.5\" key0=\"").append(nextNum).append("\u203A:switch_forward\"/>")
+        sb.append("<key width=\"2.5\" key0=\"Manage:clip_more\"/>")
+        sb.append("<key width=\"1.5\" key0=\"backspace\"/>")
+        sb.append("<key width=\"1.5\" key0=\"enter\"/>")
+        sb.append("</row></keyboard>")
+        val kb = KeyboardData.load_string(sb.toString()) ?: return false
+        clipKeysActive = true
+        emojiKeysActive = false
+        keyboardView.setKeyboard(layoutManager.setSpecialLayout(kb))
+        return true
+    }
+
+    /** Pastes the clip on key [i] of the current page, then goes back to the letters. */
+    private fun pasteClipKey(i: Int) {
+        if (!clipKeysActive) return
+        val e = clipOnPage.getOrNull(i) ?: return
+        try {
+            val path = e.mediaPath
+            if (e.isMedia && path != null) ClipboardHistoryService.pasteMedia(e.mimeType, path)
+            else ClipboardHistoryService.paste(e.content)
+        } catch (ex: Exception) {
+            android.util.Log.w("KeyboardReceiver", "Clip paste failed", ex)
+        }
+        clipKeysActive = false
+        keyboardView.setKeyboard(layoutManager.clearSpecialLayout())
     }
 
     // #41: Emoji search manager (uses suggestion bar for status display)
@@ -276,8 +398,9 @@ class KeyboardReceiver(
 
         // Always reset pane type to prevent toggle issues
         currentPaneType = PaneType.NONE
-        if (emojiKeysActive) {
+        if (emojiKeysActive || clipKeysActive) {
             emojiKeysActive = false
+            clipKeysActive = false
             layoutManager.clearSpecialLayout()
         }
         emojiSearchManager?.onPaneClosed()
@@ -306,11 +429,13 @@ class KeyboardReceiver(
 
             KeyValue.Event.SWITCH_TEXT -> {
                 emojiKeysActive = false
+                clipKeysActive = false
                 keyboardView.setKeyboard(layoutManager.clearSpecialLayout())
             }
 
             KeyValue.Event.SWITCH_NUMERIC -> {
                 emojiKeysActive = false
+                clipKeysActive = false
                 val resId = keyboard2.resources.getIdentifier("numeric", "raw", keyboard2.packageName)
                 val numpad = layoutManager.loadNumpad(resId)
                 if (numpad != null) {
@@ -319,6 +444,7 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_EMOJI -> {
+                clipKeysActive = false
                 // Emoji key again while emoji keys are showing: back to letters.
                 if (emojiKeysActive) {
                     emojiKeysActive = false
@@ -448,6 +574,16 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_CLIPBOARD -> {
+                // Clipboard button again while the clipboard keys are showing: back to letters.
+                if (clipKeysActive) {
+                    clipKeysActive = false
+                    keyboardView.setKeyboard(layoutManager.clearSpecialLayout())
+                    return
+                }
+                // The keyboard's own keys become your clips. The old pane (pin, delete, search) is "Manage".
+                if (!clipSkipKeys && currentPaneType == PaneType.NONE &&
+                    !DirectBootManager.getInstance(context).isDeviceLocked && showClipboardKeys()) return
+                emojiKeysActive = false
                 // Toggle behavior: if clipboard pane already visible, close it
                 if (currentPaneType == PaneType.CLIPBOARD && isContentPaneShowing) {
                     handle_event_key(KeyValue.Event.SWITCH_BACK_CLIPBOARD)
@@ -649,14 +785,16 @@ class KeyboardReceiver(
             }
 
             KeyValue.Event.SWITCH_FORWARD -> {
-                if (emojiKeysActive) { emojiPage++; showEmojiKeys(); return }
+                if (emojiKeysActive) { stepEmojiPage(1); return }
+                if (clipKeysActive) { clipPage++; showClipboardKeys(); return }
                 if (layoutManager.getLayoutCount() > 1) {
                     keyboardView.setKeyboard(layoutManager.incrTextLayout(1))
                 }
             }
 
             KeyValue.Event.SWITCH_BACKWARD -> {
-                if (emojiKeysActive) { emojiPage--; showEmojiKeys(); return }
+                if (emojiKeysActive) { stepEmojiPage(-1); return }
+                if (clipKeysActive) { clipPage--; showClipboardKeys(); return }
                 if (layoutManager.getLayoutCount() > 1) {
                     keyboardView.setKeyboard(layoutManager.incrTextLayout(-1))
                 }
@@ -664,10 +802,27 @@ class KeyboardReceiver(
 
             KeyValue.Event.SWITCH_GREEKMATH -> {
                 emojiKeysActive = false
+                clipKeysActive = false
                 val greekmath = layoutManager.loadNumpad(R.xml.greekmath)
                 if (greekmath != null) {
                     keyboardView.setKeyboard(greekmath)
                 }
+            }
+
+            KeyValue.Event.CLIP_0 -> pasteClipKey(0)
+            KeyValue.Event.CLIP_1 -> pasteClipKey(1)
+            KeyValue.Event.CLIP_2 -> pasteClipKey(2)
+            KeyValue.Event.CLIP_3 -> pasteClipKey(3)
+            KeyValue.Event.CLIP_4 -> pasteClipKey(4)
+            KeyValue.Event.CLIP_5 -> pasteClipKey(5)
+            KeyValue.Event.CLIP_6 -> pasteClipKey(6)
+            KeyValue.Event.CLIP_7 -> pasteClipKey(7)
+            KeyValue.Event.CLIP_MORE -> {
+                // The full clipboard screen (pin, delete, search).
+                clipKeysActive = false
+                keyboardView.setKeyboard(layoutManager.clearSpecialLayout())
+                clipSkipKeys = true
+                try { handle_event_key(KeyValue.Event.SWITCH_CLIPBOARD) } finally { clipSkipKeys = false }
             }
 
             KeyValue.Event.EMOJI_CAT_0 -> { if (emojiKeysActive) jumpEmojiCategory(0) }

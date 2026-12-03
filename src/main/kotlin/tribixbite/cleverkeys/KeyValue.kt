@@ -41,6 +41,7 @@ class KeyValue private constructor(
         SWITCH_BACK_GIF,
         EMOJI_CAT_0, EMOJI_CAT_1, EMOJI_CAT_2, EMOJI_CAT_3, EMOJI_CAT_4,
         EMOJI_CAT_5, EMOJI_CAT_6, EMOJI_CAT_7, EMOJI_CAT_8, EMOJI_CAT_9,
+        CLIP_0, CLIP_1, CLIP_2, CLIP_3, CLIP_4, CLIP_5, CLIP_6, CLIP_7, CLIP_MORE,
     }
 
     /**
@@ -610,6 +611,15 @@ class KeyValue private constructor(
             "emoji_cat_7" -> eventKey("?", Event.EMOJI_CAT_7, 0)
             "emoji_cat_8" -> eventKey("?", Event.EMOJI_CAT_8, 0)
             "emoji_cat_9" -> eventKey("?", Event.EMOJI_CAT_9, 0)
+            "clip_0" -> eventKey("?", Event.CLIP_0, 0)
+            "clip_1" -> eventKey("?", Event.CLIP_1, 0)
+            "clip_2" -> eventKey("?", Event.CLIP_2, 0)
+            "clip_3" -> eventKey("?", Event.CLIP_3, 0)
+            "clip_4" -> eventKey("?", Event.CLIP_4, 0)
+            "clip_5" -> eventKey("?", Event.CLIP_5, 0)
+            "clip_6" -> eventKey("?", Event.CLIP_6, 0)
+            "clip_7" -> eventKey("?", Event.CLIP_7, 0)
+            "clip_more" -> eventKey("?", Event.CLIP_MORE, 0)
 
             /* Key events */
             "esc" -> keyeventKey("Esc", KeyEvent.KEYCODE_ESCAPE, FLAG_SMALLER_FONT)

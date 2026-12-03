@@ -128,6 +128,9 @@ class Keyboard2View @JvmOverloads constructor(
 
     init {
         SwipeEndCorrector.onTrail = { postInvalidate() }
+        AdaptiveLayout.load(context)
+        // The "my layout" switch redraws the keyboard straight away.
+        AdaptiveLayout.onChanged = { post { _baseKeyboard?.let { setKeyboard(it) } } }
         _config = Config.globalConfig()
         // Load theme: use ThemeProvider for runtime themes (decorative/custom),
         // otherwise use XML-based Theme constructor
@@ -322,7 +325,17 @@ class Keyboard2View @JvmOverloads constructor(
     /** Get the current keyboard layout data (#9: used for swipe support check). */
     fun getKeyboard(): KeyboardData? = _keyboard
 
-    fun setKeyboard(kw: KeyboardData) {
+    /** The layout as it came from the layout manager, before "my layout" changes were applied. */
+    private var _baseKeyboard: KeyboardData? = null
+
+    fun setKeyboard(kwBase: KeyboardData) {
+        _baseKeyboard = kwBase
+        val portrait = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (AdaptiveLayout.blockTopUnits(kwBase) >= 0f && kwBase.rows.size >= 4) {
+            // Only the ordinary typing layout (not emoji / clipboard / number pages) counts.
+            AdaptiveLayout.lastLetterBase = kwBase
+        }
+        val kw = if (portrait) AdaptiveLayout.apply(kwBase) else kwBase
         _keyboard = kw
         val shiftKv = KeyValue.getKeyByName("shift")
         _shift_kv = shiftKv
@@ -1097,7 +1110,10 @@ class Keyboard2View @JvmOverloads constructor(
                     val kv0 = key?.keys?.get(0)
                     if (kv0 != null && kv0.getKind() == KeyValue.Kind.Char) {
                         val c = kv0.getChar().lowercaseChar()
-                        if (c in 'a'..'z') { SwipeEndCorrector.downLetter = c; _downX = tx; _downY = ty }
+                        if (c in 'a'..'z') {
+                            SwipeEndCorrector.downLetter = c; _downX = tx; _downY = ty
+                            recordTapForLayout(c, tx, ty)
+                        }
                     }
                 }
                 if (key != null)
@@ -1173,6 +1189,20 @@ class Keyboard2View @JvmOverloads constructor(
             y = top + row.height * tc.row_height
         }
         return out
+    }
+
+    /** Remembers where this letter was pressed (in layout units) for "my layout". */
+    private fun recordTapForLayout(c: Char, tx: Float, ty: Float) {
+        if (!AdaptiveLayout.learnTaps) return
+        if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) return
+        val tc = _tc ?: return
+        if (_keyWidth <= 0f || tc.row_height <= 0f) return
+        val block = AdaptiveLayout.blockTopUnits(_keyboard)
+        if (block < 0f) return
+        val marginLeft = maxOf(_config.margin_left, _insets_left.toFloat())
+        val xu = (tx - marginLeft) / _keyWidth
+        val yu = (ty - _config.marginTop.toFloat()) / tc.row_height - block
+        AdaptiveLayout.recordTap(context, c, xu, yu)
     }
 
     private var _startShown = false
@@ -1447,8 +1477,20 @@ class Keyboard2View @JvmOverloads constructor(
         background?.alpha = _config.keyboardOpacity
         var y = tc.margin_top
 
+        // Emoji pages: the top row (recently used) and the category row are tinted, and each of the
+        // three sections is named in the small gap above it.
+        val lastRowIdx = keyboard.rows.size - 1
+        val emojiLayout = keyboard.rows.lastOrNull()?.keys?.any { isEmojiCatKey(it.keys[0]) } == true
+        var rowIdx = -1
+
         for (row in keyboard.rows) {
+            rowIdx++
+            val gapTop = y
             y += row.shift * tc.row_height
+            if (emojiLayout && row.shift > 0f) {
+                drawSectionName(canvas, _marginLeft + tc.margin_left, gapTop, y,
+                    when (rowIdx) { 0 -> "Recently used"; 1 -> "Emojis"; lastRowIdx -> "Categories"; else -> null })
+            }
             var x = _marginLeft + tc.margin_left
             val keyH = row.height * tc.row_height - tc.vertical_margin
 
@@ -1458,7 +1500,15 @@ class Keyboard2View @JvmOverloads constructor(
                 val isKeyDown = _pointers.isKeyDown(k)
                 val tc_key = if (isKeyDown) tc.key_activated else tc.key
 
-                drawKeyFrame(canvas, x, y, keyW, keyH, tc_key, samsungKeyColor(k.keys[0], isKeyDown))
+                var bg = samsungKeyColor(k.keys[0], isKeyDown)
+                if (bg == 0 && emojiLayout && !isKeyDown) {
+                    bg = when {
+                        rowIdx == 0 -> 0xFF4A4023.toInt() // recently used: warm
+                        rowIdx == lastRowIdx && isEmojiCatKey(k.keys[0]) -> 0xFF26364F.toInt() // categories: blue
+                        else -> 0
+                    }
+                }
+                drawKeyFrame(canvas, x, y, keyW, keyH, tc_key, bg)
                 val mainKv = k.keys[0]
                 if (mainKv != null && mainKv.getKind() == KeyValue.Kind.Char && mainKv.getChar() == ' ') {
                     // Samsung-style language name on the space bar
@@ -1491,6 +1541,22 @@ class Keyboard2View @JvmOverloads constructor(
         drawFingerHint(canvas)
     }
 
+    private fun isEmojiCatKey(kv: KeyValue?): Boolean =
+        kv != null && kv.getKind() == KeyValue.Kind.Event && kv.getEvent().name.startsWith("EMOJI_CAT")
+
+    private val _sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD }
+
+    /** Small section name written in the gap between rows on the emoji pages. */
+    private fun drawSectionName(canvas: Canvas, x: Float, top: Float, bottom: Float, text: String?) {
+        if (text == null) return
+        val h = bottom - top
+        if (h < 8f) return
+        _sectionPaint.textSize = h * 0.62f
+        _sectionPaint.color = (_theme.labelColor and 0x00FFFFFF) or (0xB0 shl 24)
+        val dens = resources.displayMetrics.density
+        canvas.drawText(text, x + 6f * dens, top + h / 2f - (_sectionPaint.ascent() + _sectionPaint.descent()) / 2f, _sectionPaint)
+    }
+
     private val _pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF21E1E1E.toInt(); style = Paint.Style.FILL }
     private val _pillEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4285F4.toInt(); style = Paint.Style.STROKE }
     private val _pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1499,6 +1565,9 @@ class Keyboard2View @JvmOverloads constructor(
 
     /** "first letter -> current letter" in a small pill floating just above the finger while swiping. */
     private fun drawFingerHint(canvas: Canvas) {
+        // The first letter -> current letter hint now lives in the suggestion bar (where you look while
+        // swiping), so nothing is drawn above the finger any more.
+        if (true) return
         if (!_startShown || _shownText.isEmpty()) return
         val dens = resources.displayMetrics.density
         _pillText.textSize = 24f * dens
@@ -1569,6 +1638,8 @@ class Keyboard2View @JvmOverloads constructor(
 
     /** Debug overlay (Swipe Training screen -> show swipe debug): what the swipe logic decided. */
     private fun drawSwipeDebug(canvas: Canvas) {
+        // The debug text now lives in a strip above the keyboard (see SuggestionBarInitializer), not on the keys.
+        if (true) return
         if (!SwipeEndCorrector.showDebug) return
         val text = SwipeEndCorrector.debugText.ifEmpty { "swipe debug on (build ${SwipeEndCorrector.BUILD_TAG}) - swipe a word" }
         val dens = resources.displayMetrics.density
